@@ -154,22 +154,11 @@ func (p *Player) defaultAudioStream() (int, error) {
 	if p.defaultAudioSourceInfo == nil {
 		return -1, errors.New("avebi: resolving default audio after a silent open requires an unchanged regular local file")
 	}
-	current, err := os.Stat(p.defaultAudioSource)
-	if err != nil {
-		return -1, err
-	}
-	if !sameDefaultAudioSource(p.defaultAudioSourceInfo, current) {
-		return -1, errors.New("avebi: source changed since the silent open")
-	}
-	file, err := os.Open(p.defaultAudioSource)
+	file, opened, err := openDefaultAudioSource(p.defaultAudioSource)
 	if err != nil {
 		return -1, err
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return -1, err
-	}
 	if !sameDefaultAudioSource(p.defaultAudioSourceInfo, opened) {
 		return -1, errors.New("avebi: source changed before default audio probe")
 	}
@@ -182,7 +171,7 @@ func (p *Player) defaultAudioStream() (int, error) {
 		return -1, err
 	}
 	defer d.Close()
-	current, err = file.Stat()
+	current, err := file.Stat()
 	if err != nil {
 		return -1, err
 	}

@@ -133,8 +133,9 @@ func newFFmpegPlayer(source string, playerOptions *PlayerOptions, streamOptions 
 	var defaultSourceInfo os.FileInfo
 	if streamOptions == nil && playerOptions != nil && (playerOptions.DisableAudio || playerOptions.AudioTrack == -1) {
 		if path, err := filepath.Abs(source); err == nil {
-			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			if file, info, err := openDefaultAudioSource(path); err == nil {
 				defaultSource, defaultSourceInfo = path, info
+				_ = file.Close()
 			}
 		}
 	}

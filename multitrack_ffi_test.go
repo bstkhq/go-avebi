@@ -448,8 +448,11 @@ func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
 			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			original, err := os.Stat(path)
+			originalFile, original, err := openDefaultAudioSource(path)
 			if err != nil {
+				t.Fatal(err)
+			}
+			if err := originalFile.Close(); err != nil {
 				t.Fatal(err)
 			}
 			c := newFFmpegLocalController(&fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1}})
@@ -464,6 +467,9 @@ func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, original.ModTime(), original.ModTime()); err != nil {
 					t.Fatal(err)
 				}
 			case "modified":

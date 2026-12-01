@@ -3,6 +3,7 @@
 package avebi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -398,5 +399,87 @@ func TestPersistentSubtitleSameTimeReplacementReleasesBudget(t *testing.T) {
 	}
 	if len(b.cues) != 0 || b.bytes != 0 {
 		t.Fatal("same-time clear retained text budget")
+	}
+}
+
+func TestVariableFrameRateSilentTailStartsWithSynchronousPrefill(t *testing.T) {
+	original := shortAudioFixture(t)
+	path := filepath.Join(t.TempDir(), "vfr.mp4")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-y", "-i", original,
+		"-map", "0:v", "-map", "0:a", "-vf", "fps=240,select='between(t,3,3.5)+not(mod(n,24))'",
+		"-fps_mode", "vfr", "-c:v", "libx264", "-preset", "ultrafast", "-force_key_frames", "3", "-c:a", "copy", path)
+	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("VFR fixture: %v\n%s", err, out)
+	}
+	d, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: 48000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newFFmpegLocalController(d)
+	defer c.Close()
+	c.state, c.staticPosition = Paused, 3*time.Second
+	if _, err := c.selectAudioTrack(2, 48000); err != nil {
+		t.Fatal(err)
+	}
+	output := &prefillAudioPlayer{}
+	c.newAudioPlayer = func(r io.Reader) (ffiAudioPlayer, error) { output.source = r; return output, nil }
+	done := make(chan error, 1)
+	go func() { done <- c.Play() }()
+	select {
+	case err := <-done:
+		if err != nil || output.readErr != nil || output.bufferSize == 0 {
+			t.Fatalf("play=%v read=%v buffer=%d", err, output.readErr, output.bufferSize)
+		}
+		if len(c.videoQueue) > maxAudioReadAheadFrames {
+			t.Fatal("unbounded prefill queue")
+		}
+	case <-time.After(2 * time.Second):
+		_ = c.Close()
+		<-done
+		t.Fatal("VFR synchronous prefill waited for a future clock")
+	}
+}
+
+func TestControllerPreservesContinuousDecodedPCM(t *testing.T) {
+	path := shortAudioFixture(t)
+	for _, rate := range []int{48000, 44100} {
+		t.Run(fmt.Sprint(rate), func(t *testing.T) {
+			reference, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: rate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reference.Close()
+			size := rate * 4 / 2
+			var want []byte
+			var pool backendVideoBufferPool
+			for len(want) < size {
+				frame, err := reference.ReadFrame(context.Background(), &pool)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if frame.Kind == backendFrameAudio {
+					want = append(want, frame.Audio.PCM...)
+				}
+				recycleBackendFrame(&pool, &frame)
+			}
+			decoder, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: rate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := newFFmpegLocalController(decoder)
+			defer c.Close()
+			got := make([]byte, size)
+			if _, err := io.ReadFull(c, got); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want[:size]) {
+				for i := range got {
+					if got[i] != want[i] {
+						t.Fatalf("PCM changed at output sample %d", i/4)
+					}
+				}
+			}
+		})
 	}
 }

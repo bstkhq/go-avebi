@@ -78,6 +78,7 @@ type ffiLocalController struct {
 	audioReady            *sync.Cond
 	audioReadBytes        int64
 	audioGapFrames        int64
+	audioNeedsAlignment   bool
 	audioSampleRate       int
 	audioClockFinished    bool
 	audioPlaybackTime     time.Time
@@ -102,15 +103,16 @@ type ffiLocalController struct {
 func newFFmpegLocalController(decoder mediaDecoder) *ffiLocalController {
 	info := decoder.Info()
 	c := &ffiLocalController{
-		decoder:            decoder,
-		info:               info,
-		state:              Stopped,
-		hasAudio:           info.Audio != nil,
-		newAudioPlayer:     newEbitengineAudioPlayer,
-		waitingForAudioPTS: info.Audio != nil,
-		volume:             1,
-		videoQueue:         make([]backendFrame, 0, 8),
-		audioQueue:         make([]byte, 0, 4096),
+		decoder:             decoder,
+		info:                info,
+		state:               Stopped,
+		hasAudio:            info.Audio != nil,
+		newAudioPlayer:      newEbitengineAudioPlayer,
+		waitingForAudioPTS:  info.Audio != nil,
+		audioNeedsAlignment: true,
+		volume:              1,
+		videoQueue:          make([]backendFrame, 0, 8),
+		audioQueue:          make([]byte, 0, 4096),
 	}
 	c.audioReady = sync.NewCond(&c.mutex)
 	if info.Audio != nil {
@@ -719,8 +721,10 @@ func (c *ffiLocalController) noLockQueueAudio(frame backendFrame) {
 		c.waitingForAudioPTS = false
 	}
 	pcm := frame.Audio.PCM
-	if c.audioSampleRate > 0 {
-		start := audioFramesForDuration(frame.PTS-c.firstAudioPTS, c.audioSampleRate)
+	if c.audioNeedsAlignment && c.audioSampleRate > 0 {
+		// Timestamps identify a discontinuity, not every resampled block's
+		// exact sample count. Once aligned, preserve continuous PCM verbatim.
+		start := audioFramesForDuration(frame.PTS-c.firstAudioPTS+time.Second/time.Duration(c.audioSampleRate)/2, c.audioSampleRate)
 		queuedEnd := c.audioReadBytes/4 + c.audioGapFrames + int64(len(c.audioQueue)/4)
 		if start > queuedEnd && len(c.audioQueue) == 0 {
 			c.audioGapFrames += start - queuedEnd
@@ -729,6 +733,7 @@ func (c *ffiLocalController) noLockQueueAudio(frame backendFrame) {
 			skip := int(min(queuedEnd-start, int64(len(pcm)/4))) * 4
 			pcm = pcm[skip:]
 		}
+		c.audioNeedsAlignment = false
 	}
 	c.audioQueue = append(c.audioQueue, pcm...)
 }
@@ -753,6 +758,9 @@ func (c *ffiLocalController) noLockAudioSilence(buffer []byte, until time.Durati
 	n := int(min(int64(len(buffer)/4), frames)) * 4
 	clear(buffer[:n])
 	c.audioReadBytes += int64(n)
+	if n > 0 {
+		c.audioNeedsAlignment = true
+	}
 	return n
 }
 
@@ -779,23 +787,64 @@ func (c *ffiLocalController) noLockCreateAudioPlayer() error {
 	if ctx := audio.CurrentContext(); ctx != nil {
 		c.audioSampleRate = ctx.SampleRate()
 	}
+	// Prime against actual decoded timestamps, not the average frame rate.
+	// A VFR burst may fill the video queue before 200 ms of audio is ready.
+	// Bound the device's synchronous prefill to what this queue can supply
+	// without waiting for either the game thread or the new output's clock.
+	bufferSize, err := c.noLockPrimeAudioOutput()
+	if err != nil {
+		return err
+	}
 	player, err := factory(&ffiAudioReader{controller: c, generation: c.decodeGeneration})
 	if err != nil {
 		return err
 	}
-	bufferSize := ffiPlayerBufferSize
-	// Some devices fill this buffer synchronously in Play, before the game
-	// can consume video or the device clock advances. Keep that prefill below
-	// the bounded video horizon when a high frame rate makes it shorter than
-	// the normal audio buffer. Leave headroom for packet/frame boundaries.
-	if frameDuration := c.frameDuration(); frameDuration > 0 && frameDuration < bufferSize/(maxAudioReadAheadFrames/2) {
-		bufferSize = frameDuration * (maxAudioReadAheadFrames / 2)
-	}
 	player.SetBufferSize(bufferSize)
 	player.SetVolume(c.noLockEffectiveVolume())
 	c.audioPlayer = player
-	c.waitingForAudioPTS = len(c.audioQueue) == 0
 	return nil
+}
+
+func (c *ffiLocalController) noLockPrimeAudioOutput() (time.Duration, error) {
+	if c.audioSampleRate <= 0 {
+		return ffiPlayerBufferSize, nil
+	}
+	wanted := audioFramesForDuration(ffiPlayerBufferSize, c.audioSampleRate)
+	for !c.audioEOF && int64(len(c.audioQueue)/4)+c.audioGapFrames < wanted && len(c.videoQueue) < maxAudioReadAheadFrames {
+		frame, err := c.readDecoderFrame(context.Background())
+		if errors.Is(err, io.EOF) {
+			c.audioEOF = true
+			break
+		}
+		if err != nil {
+			c.decodeErr = err
+			return 0, err
+		}
+		switch frame.Kind {
+		case backendFrameVideo:
+			c.videoQueue = append(c.videoQueue, frame)
+		case backendFrameAudio:
+			c.noLockQueueAudio(frame)
+		}
+	}
+	if c.audioEOF {
+		return ffiPlayerBufferSize, nil // Read terminates at EOF instead of waiting.
+	}
+	available := int64(len(c.audioQueue)/4) + c.audioGapFrames
+	if available >= wanted {
+		return ffiPlayerBufferSize, nil
+	}
+	if available == 0 && len(c.videoQueue) > 0 {
+		last := c.videoQueue[len(c.videoQueue)-1]
+		available = audioFramesForDuration(last.PTS+last.Duration-c.staticPosition, c.audioSampleRate) - c.audioReadBytes/4
+	}
+	if available <= 0 {
+		return 0, errors.New("avebi: buffered video has no positive audio prefill interval")
+	}
+	// Leave room for conversion rounding at the device boundary. At least one
+	// PCM frame is needed: a zero duration means the device's default buffer.
+	frames := max(int64(1), available/2)
+	return min(ffiPlayerBufferSize, (time.Duration(frames)*time.Second+time.Duration(c.audioSampleRate)-1)/time.Duration(c.audioSampleRate)), nil
 }
 
 func newEbitengineAudioPlayer(source io.Reader) (ffiAudioPlayer, error) {
@@ -829,6 +878,7 @@ func (c *ffiLocalController) noLockResetPlayback(position time.Duration) {
 	c.audioEOF = false
 	c.audioReadBytes = 0
 	c.audioGapFrames = 0
+	c.audioNeedsAlignment = true
 	c.audioPlaybackTime = time.Time{}
 	c.audioClockFinished = false
 	if c.audioReady != nil {

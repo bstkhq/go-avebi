@@ -541,6 +541,11 @@ func TestFFmpegAudioEOFWaitsForPlaybackAndCanReplay(t *testing.T) {
 		t.Fatalf("state after drain = position %s, ended %v, state %v", position, controller.ended, controller.state)
 	}
 
+	// Replay now primes a bounded audio buffer synchronously. Supply a real
+	// first block rather than making the reopened fixture immediately EOF.
+	decoder.frames = []backendFrame{{Kind: backendFrameAudio, Audio: backendAudioFrame{
+		SampleRate: 48000, Channels: 2, PCM: make([]byte, 48000*4/5),
+	}}}
 	if err := controller.Play(); err != nil {
 		t.Fatalf("replay: %v", err)
 	}

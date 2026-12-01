@@ -54,7 +54,7 @@ The native default is captured before any explicit initial selection. If opened
 silently, the default is resolved lazily from a separate metadata-only demuxer
 on the first `SelectAudioTrack(0)`, then cached. It is not guessed from the first
 track or a default flag. This requires the local source to remain unchanged
-and reopenable as a regular file. The probe verifies file identity, size and modification time, reads from the verified descriptor with a five-second context deadline, and rejects changed sources before switching playback. It may demux packets but does not open a playback codec. No second decoder/probe is opened for silent playback itself.
+and reopenable as a regular file. The probe verifies file identity, size and modification time, reads from the verified descriptor with a five-second FFmpeg context deadline (not an absolute timeout for an already-blocked filesystem operation), and rejects changed sources before switching playback. It may demux packets but does not open a playback codec. No second decoder/probe is opened for silent playback itself.
 Live-stream players continue to open video-only and cannot switch tracks.
 
 Subtitles start disabled. Select n > 0 for `SubtitleTracks()[n-1]`, or -1 to
