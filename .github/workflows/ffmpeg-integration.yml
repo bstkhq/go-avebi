@@ -94,7 +94,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-cache/ffmpeg-${{ matrix.release }}
-          key: ffmpeg-${{ matrix.release }}-linux-x64-h264-aac-mov-text-v2
+          key: ffmpeg-${{ matrix.release }}-linux-x64-h264-aac-movtext-v3
 
       - name: Build FFmpeg ${{ matrix.release }} shared libraries
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
@@ -125,9 +125,10 @@ jobs:
             --enable-protocol=file \
             --enable-demuxer=mov \
             --enable-parser=aac,h264,hevc \
-            --enable-decoder=aac,h264,hevc,mov_text \
+            --enable-decoder=aac,h264,hevc,movtext \
             --enable-swresample \
             --enable-swscale
+          grep -q '^#define CONFIG_MOVTEXT_DECODER 1$' config_components.h
           make -j2
           make install
 

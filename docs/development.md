@@ -144,3 +144,7 @@ CI generates the multilingual fixture before selecting the decoder-only FFmpeg
 shared libraries, then passes it through `AVEBI_MULTITRACK_MEDIA`. This keeps
 the system FFmpeg encoder on its matching system libraries. Local tests generate
 the same fixture when that environment variable is unset.
+
+The embedded MP4 subtitle codec is reported as `mov_text` at runtime, but
+FFmpeg configure names its decoder `movtext`. CI checks the generated decoder
+configuration before building so a misspelled component cannot silently disappear.
