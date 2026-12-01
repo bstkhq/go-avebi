@@ -84,8 +84,9 @@ func (p *Player) CurrentSubtitles() ([]SubtitleCue, error) {
 }
 
 // AppendSubtitles appends the currently visible cues to dst, preserving its
-// existing entries. It reuses dst's capacity and does not allocate when that
-// capacity is sufficient. Pass dst[:0] to reuse a buffer on each frame.
+// existing entries. Appending cues reuses dst's capacity without allocation
+// when sufficient. Reading playback position can trigger a loop restart and
+// allocate playback resources. Pass dst[:0] to reuse a buffer on each frame.
 // Paused cues stay visible; disabled, stopped or ended players append nothing.
 // On error dst is returned unchanged. Appended cues do not alias the timeline.
 func (p *Player) AppendSubtitles(dst []SubtitleCue) ([]SubtitleCue, error) {

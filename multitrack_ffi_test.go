@@ -332,7 +332,7 @@ func TestDefaultAudioIsRestoredAfterExplicitSelection(t *testing.T) {
 		p.controller.(*ffiLocalController).newAudioPlayer = func(io.Reader) (ffiAudioPlayer, error) {
 			return &fakeFFmpegAudioPlayer{}, nil
 		}
-		if p.AudioTracks()[0].StreamIndex != 0 {
+		if p.AudioTracks()[0].StreamIndex != 0 || p.AudioTracks()[1].StreamIndex != 3 {
 			t.Fatal("fixture did not separate native indices from selectors")
 		}
 		if initial == 0 && p.SelectedAudioTrack() != 2 {

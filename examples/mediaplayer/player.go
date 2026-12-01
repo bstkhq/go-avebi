@@ -365,6 +365,7 @@ func (g *Game) closeLocked() error {
 		err = g.player.Close()
 	}
 	g.player = nil
+	g.subtitleBuffer = nil
 	g.frame = nil
 	g.sourcePath = ""
 	g.resetPlaybackStateLocked()

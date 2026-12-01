@@ -117,8 +117,9 @@ External SRT markup is treated as literal text, not interpreted as HTML.
 playback position. Paused cues remain visible; stopped/ended players show none.
 Seek and looping use the same timeline; there is no independent subtitle timer.
 Use `AppendSubtitles(buffer[:0])` in a rendering loop to reuse a caller-owned
-buffer. It appends independent cues without allocation when capacity suffices,
-preserves the existing prefix, and returns the original slice on error.
+buffer. Appending cues does not allocate when capacity suffices; reading the
+playback clock may still allocate resources when restarting a loop. The method
+preserves the existing prefix and returns the original slice on error.
 
 `avebi.DrawSubtitles(viewport, cues, face)` is a package function, independent of
 Player. Obtain `cues` from `CurrentSubtitles()` and pass a viewport covering the

@@ -53,7 +53,7 @@ func Multitrack(ctx context.Context, path string, options Options) error {
 	}
 	order := []int{0, 1, 2, 3, 4, 5, 6}
 	if options.AudioFirst {
-		order = []int{1, 4, 2, 5, 3, 0, 6}
+		order = []int{1, 4, 0, 2, 5, 3, 6}
 	}
 	for _, i := range order {
 		args = append(args, "-map", fmt.Sprint(i))
