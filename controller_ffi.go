@@ -770,7 +770,15 @@ func (c *ffiLocalController) noLockCreateAudioPlayer() error {
 	if err != nil {
 		return err
 	}
-	player.SetBufferSize(ffiPlayerBufferSize)
+	bufferSize := ffiPlayerBufferSize
+	// Some devices fill this buffer synchronously in Play, before the game
+	// can consume video or the device clock advances. Keep that prefill below
+	// the bounded video horizon when a high frame rate makes it shorter than
+	// the normal audio buffer. Leave headroom for packet/frame boundaries.
+	if frameDuration := c.frameDuration(); frameDuration > 0 && frameDuration < bufferSize/(maxAudioReadAheadFrames/2) {
+		bufferSize = frameDuration * (maxAudioReadAheadFrames / 2)
+	}
+	player.SetBufferSize(bufferSize)
 	player.SetVolume(c.noLockEffectiveVolume())
 	c.audioPlayer = player
 	c.waitingForAudioPTS = len(c.audioQueue) == 0

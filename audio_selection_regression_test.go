@@ -5,6 +5,7 @@ package avebi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/bstkhq/go-ffmpeg-ffi"
 	"io"
 	"os"
@@ -250,4 +251,60 @@ func TestDrainedAudioTailPauseDoesNotAdvanceClock(t *testing.T) {
 		t.Fatalf("paused tail jumped: %s -> %s (%v)", paused, position, err)
 	}
 	_ = c.Close()
+}
+
+// Model the synchronous prefill performed by the Windows audio device.
+type prefillAudioPlayer struct {
+	fakeFFmpegAudioPlayer
+	source     io.Reader
+	bufferSize int
+	readErr    error
+}
+
+func (p *prefillAudioPlayer) SetBufferSize(duration time.Duration) {
+	p.bufferSize = int(audioFramesForDuration(duration, 48000)) * 4
+}
+
+func (p *prefillAudioPlayer) Play() {
+	p.playing = true
+	_, p.readErr = io.ReadFull(p.source, make([]byte, p.bufferSize))
+}
+
+func TestHighFrameRateSilentTailStartsWithSynchronousPrefill(t *testing.T) {
+	for _, fps := range []int{120, 240} {
+		t.Run(fmt.Sprint(fps), func(t *testing.T) {
+			d := &fakeMediaDecoder{info: backendMediaInfo{
+				Duration: time.Second,
+				Video:    &backendVideoInfo{FrameRateNum: fps, FrameRateDen: 1},
+				Audio:    &backendAudioInfo{SampleRate: 48000},
+			}}
+			for i := 0; i < fps; i++ {
+				d.frames = append(d.frames, backendFrame{Kind: backendFrameVideo,
+					PTS:      time.Duration(i) * time.Second / time.Duration(fps),
+					Duration: time.Second / time.Duration(fps)})
+			}
+			c := newFFmpegLocalController(d)
+			defer c.Close()
+			output := &prefillAudioPlayer{}
+			c.newAudioPlayer = func(r io.Reader) (ffiAudioPlayer, error) {
+				output.source = r
+				return output, nil
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.Play() }()
+			select {
+			case err := <-done:
+				if err != nil || output.readErr != nil || output.bufferSize == 0 {
+					t.Fatalf("play=%v read=%v buffer=%d", err, output.readErr, output.bufferSize)
+				}
+				if len(c.videoQueue) > maxAudioReadAheadFrames {
+					t.Fatal("startup exceeded video queue bound")
+				}
+			case <-time.After(time.Second):
+				_ = c.Close()
+				<-done
+				t.Fatal("synchronous prefill blocked before device clock could start")
+			}
+		})
+	}
 }
