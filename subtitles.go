@@ -57,14 +57,17 @@ func newSubtitleTimeline(cues []SubtitleCue) (subtitleTimeline, error) {
 }
 
 func (t subtitleTimeline) at(position time.Duration) []SubtitleCue {
+	return t.appendAt(nil, position)
+}
+
+func (t subtitleTimeline) appendAt(dst []SubtitleCue, position time.Duration) []SubtitleCue {
 	start := sort.Search(len(t.maxEnd), func(i int) bool { return t.maxEnd[i] > position })
-	var result []SubtitleCue
 	for i := start; i < len(t.cues) && t.cues[i].Start <= position; i++ {
 		if t.cues[i].End > position {
-			result = append(result, t.cues[i])
+			dst = append(dst, t.cues[i])
 		}
 	}
-	return result
+	return dst
 }
 
 var srtTimestamp = regexp.MustCompile(`^(\d+):([0-5]\d):([0-5]\d)[,.](\d{3})$`)

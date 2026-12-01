@@ -80,24 +80,33 @@ func (p *Player) SetSRT(reader io.Reader) error {
 // playback position. Paused cues stay visible; stopped/ended players show none.
 // Callers can draw them with their own typography or use DrawSubtitles.
 func (p *Player) CurrentSubtitles() ([]SubtitleCue, error) {
+	return p.AppendSubtitles(nil)
+}
+
+// AppendSubtitles appends the currently visible cues to dst, preserving its
+// existing entries. It reuses dst's capacity and does not allocate when that
+// capacity is sufficient. Pass dst[:0] to reuse a buffer on each frame.
+// Paused cues stay visible; disabled, stopped or ended players append nothing.
+// On error dst is returned unchanged. Appended cues do not alias the timeline.
+func (p *Player) AppendSubtitles(dst []SubtitleCue) ([]SubtitleCue, error) {
 	if p.closed {
-		return nil, errors.New("avebi: player is closed")
+		return dst, errors.New("avebi: player is closed")
 	}
 	if p.subtitleIndex == -1 {
-		return nil, nil
+		return dst, nil
 	}
 	position, err := p.Position()
 	if err != nil {
-		return nil, err
+		return dst, err
 	}
 	state, err := p.State()
 	if err != nil {
-		return nil, err
+		return dst, err
 	}
 	if state == Stopped {
-		return nil, nil
+		return dst, nil
 	}
-	return p.subtitles.at(position), nil
+	return p.subtitles.appendAt(dst, position), nil
 }
 
 func loadEmbeddedSubtitles(ctx context.Context, source string, index int) (subtitleTimeline, error) {

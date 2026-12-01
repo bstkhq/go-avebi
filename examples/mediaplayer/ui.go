@@ -31,7 +31,9 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawDiagnostics(screen, layout.width)
 	g.drawControls(screen, layout)
 	if g.player != nil {
-		cues, err := g.player.CurrentSubtitles()
+		clear(g.subtitleBuffer)
+		cues, err := g.player.AppendSubtitles(g.subtitleBuffer[:0])
+		g.subtitleBuffer = cues
 		g.recordErrorLocked(err)
 		font, fontErr := captionFont()
 		g.recordErrorLocked(fontErr)

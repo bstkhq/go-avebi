@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/bstkhq/go-ebiten-mcp v0.1.0
-	github.com/bstkhq/go-ffmpeg-ffi v1.2.0
+	github.com/bstkhq/go-ffmpeg-ffi v1.2.1-0.20261201143424-7d3a9210fb3b
 	github.com/hajimehoshi/ebiten/v2 v2.9.9
 	golang.org/x/image v0.44.0
 )

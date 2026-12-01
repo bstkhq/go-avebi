@@ -106,6 +106,9 @@ func shortAudioFixture(t *testing.T) string {
 }
 
 func TestShortSelectedAudioKeepsVideoClockAndBoundedQueue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real-time playback")
+	}
 	testShortSelectedAudioKeepsVideoClockAndBoundedQueue(t, shortAudioFixture(t))
 }
 
@@ -345,6 +348,9 @@ func delayedAudioFixture(t *testing.T) string {
 }
 
 func TestDelayedSelectedAudioPreservesVideoClock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires real-time playback")
+	}
 	testShortSelectedAudioKeepsVideoClockAndBoundedQueue(t, delayedAudioFixture(t))
 }
 

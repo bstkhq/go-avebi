@@ -3,7 +3,11 @@
 package avebi
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"github.com/erparts/go-avebi/internal/testmedia"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,29 +15,6 @@ import (
 	"testing"
 	"time"
 )
-
-func TestDefaultAudioSourceRejectsFIFOWithoutWriter(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "changed.mp4")
-	if err := syscall.Mkfifo(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		f, _, err := openDefaultAudioSource(path)
-		if f != nil {
-			_ = f.Close()
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("FIFO accepted")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("opening FIFO waited for a writer")
-	}
-}
 
 func TestSilentFIFOOpenUsesTheFirstProducer(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
@@ -103,5 +84,59 @@ func TestSilentFIFOOpenUsesTheFirstProducer(t *testing.T) {
 		case <-time.After(time.Second):
 		}
 		t.Fatal("silent constructor needed a second FIFO producer")
+	}
+}
+
+// A rename must not redirect default selection to a different container. The
+// original native handle remains valid; there is no reason to reopen its path.
+func TestDefaultAudioUsesOriginalOpenContainer(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "original.mp4")
+	replacement := filepath.Join(directory, "replacement.mp4")
+	for name, defaultAudio := range map[string]int{path: 2, replacement: 3} {
+		if err := testmedia.Multitrack(context.Background(), name, testmedia.Options{Width: 160, Height: 90, Preset: "ultrafast", DefaultAudio: defaultAudio, AudioFirst: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CreateAudioContextForMedia(path); err != nil && !errors.Is(err, ErrNonNilAudioContext) {
+		t.Fatal(err)
+	}
+	p, err := NewPlayerWithOptions(path, &PlayerOptions{AudioTrack: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	p.controller.(*ffiLocalController).newAudioPlayer = func(io.Reader) (ffiAudioPlayer, error) { return &fakeFFmpegAudioPlayer{}, nil }
+	if err := p.Seek(time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".open"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SelectAudioTrack(0); err != nil {
+		t.Fatal(err)
+	}
+	if p.SelectedAudioTrack() != 2 {
+		t.Fatalf("selected replacement's default: %d", p.SelectedAudioTrack())
+	}
+	position, err := p.Position()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SelectAudioTrack(0); err != nil {
+		t.Fatal(err)
+	}
+	after, err := p.Position()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after != position {
+		t.Fatalf("same default moved position: %s -> %s", position, after)
 	}
 }

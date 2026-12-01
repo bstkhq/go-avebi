@@ -88,7 +88,11 @@ func openFFmpegDecoder(ctx context.Context, source string, opts backendOpenOptio
 		return nil, err
 	}
 	info.AudioTracks, info.SubtitleTracks = audioTracks, subtitleTracks
-	info.DefaultAudioIndex = info.AudioIndex
+	info.DefaultAudioIndex, err = decoder.BestStream(ffmpeg.MediaTypeAudio)
+	if err != nil {
+		_ = decoder.Close()
+		return nil, err
+	}
 	if opts.AudioTrack < -1 || opts.AudioTrack > len(audioTracks) {
 		_ = decoder.Close()
 		return nil, fmt.Errorf("avebi: invalid audio track %d", opts.AudioTrack)

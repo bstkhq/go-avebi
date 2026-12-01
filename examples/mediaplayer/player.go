@@ -66,8 +66,9 @@ type Game struct {
 	mutex sync.Mutex
 	opts  Options
 
-	player *avebi.Player
-	frame  *ebiten.Image
+	player         *avebi.Player
+	frame          *ebiten.Image
+	subtitleBuffer []avebi.SubtitleCue
 
 	filePicker    func()
 	pickerPending bool

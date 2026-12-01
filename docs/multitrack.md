@@ -50,11 +50,11 @@ selects `AudioTracks()[n-1]`, and -1 disables audio without opening an audio
 codec or seeking. The deprecated `DisableAudio: true` is equivalent to -1 and
 takes precedence. `SelectedAudioTrack()` returns 1..N or -1, never zero.
 
-The native default is captured before any explicit initial selection. If opened
-silently, the default is resolved lazily from a separate metadata-only demuxer
-on the first `SelectAudioTrack(0)`, then cached. It is not guessed from the first
-track or a default flag. This requires the local source to remain unchanged
-and reopenable as a regular file. The probe verifies file identity, size and modification time, reads from the verified descriptor with a five-second FFmpeg context deadline (not an absolute timeout for an already-blocked filesystem operation), and rejects changed sources before switching playback. It may demux packets but does not open a playback codec. No second decoder/probe is opened for silent playback itself.
+The native default is captured from the already-open container before any
+explicit initial selection, including silent opens. FFI's `BestStream` query
+uses existing stream metadata without reading packets, opening a codec or
+seeking. `SelectAudioTrack(0)` restores that cached native index; it does not
+reopen the source or guess from track order or a default flag.
 Live-stream players continue to open video-only and cannot switch tracks.
 
 Subtitles start disabled. Select n > 0 for `SubtitleTracks()[n-1]`, or -1 to
@@ -116,6 +116,9 @@ External SRT markup is treated as literal text, not interpreted as HTML.
 `CurrentSubtitles()` returns copies of all cues active on `[Start, End)` at the
 playback position. Paused cues remain visible; stopped/ended players show none.
 Seek and looping use the same timeline; there is no independent subtitle timer.
+Use `AppendSubtitles(buffer[:0])` in a rendering loop to reuse a caller-owned
+buffer. It appends independent cues without allocation when capacity suffices,
+preserves the existing prefix, and returns the original slice on error.
 
 `avebi.DrawSubtitles(viewport, cues, face)` is a package function, independent of
 Player. Obtain `cues` from `CurrentSubtitles()` and pass a viewport covering the
