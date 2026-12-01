@@ -12,7 +12,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -389,6 +391,7 @@ func TestDefaultAudioRejectsChangedSilentSource(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.Rename(replacement, path); err != nil {
+					skipLockedSourceMutation(t, err)
 					t.Fatal(err)
 				}
 			case "modified":
@@ -401,6 +404,7 @@ func TestDefaultAudioRejectsChangedSilentSource(t *testing.T) {
 				}
 			default:
 				if err := os.Remove(path); err != nil {
+					skipLockedSourceMutation(t, err)
 					t.Fatal(err)
 				}
 				if change == "directory" {
@@ -422,6 +426,65 @@ func TestDefaultAudioRejectsChangedSilentSource(t *testing.T) {
 			}
 			if p.SelectedAudioTrack() != -1 || after != position || state != afterState {
 				t.Fatalf("failed lookup mutated playback: track=%d time=%v state=%v", p.SelectedAudioTrack(), after, afterState)
+			}
+		})
+	}
+}
+
+func skipLockedSourceMutation(t *testing.T, err error) {
+	t.Helper()
+	// FFmpeg opens files without delete sharing on Windows. The OS rejects
+	// these mutations before Avebi can observe them; the descriptor-free
+	// guard test below covers their rejection on every platform.
+	if runtime.GOOS == "windows" && (os.IsPermission(err) || errors.Is(err, syscall.Errno(32))) {
+		t.Skipf("Windows protects the open media from replacement/removal: %v", err)
+	}
+}
+
+func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
+	for _, change := range []string{"replaced", "modified", "removed", "directory"} {
+		t.Run(change, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "source.mp4")
+			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := newFFmpegLocalController(&fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1}})
+			c.state, c.staticPosition = Paused, time.Second
+			defer c.Close()
+			p := &Player{controller: c, defaultAudioSource: path, defaultAudioSourceInfo: original,
+				trackInfo: backendMediaInfo{DefaultAudioIndex: -1, AudioTracks: []AudioTrack{{StreamIndex: 1}}}}
+			switch change {
+			case "replaced":
+				// The old file still exists, guaranteeing a distinct identity.
+				if err := os.Rename(path, path+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "modified":
+				if err := os.Chtimes(path, original.ModTime().Add(time.Hour), original.ModTime().Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if change == "directory" {
+					if err := os.Mkdir(path, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := p.SelectAudioTrack(0); err == nil {
+				t.Fatal("changed source accepted")
+			}
+			if c.state != Paused || c.staticPosition != time.Second || c.info.AudioIndex != -1 || p.trackInfo.DefaultAudioIndex != -1 {
+				t.Fatal("failed guard changed playback/default selection")
 			}
 		})
 	}
