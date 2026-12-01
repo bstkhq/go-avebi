@@ -90,7 +90,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-cache/ffmpeg-${{ matrix.release }}
-          key: ffmpeg-${{ matrix.release }}-linux-x64-h264-aac-v1
+          key: ffmpeg-${{ matrix.release }}-linux-x64-h264-aac-mov-text-v2
 
       - name: Build FFmpeg ${{ matrix.release }} shared libraries
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
@@ -121,7 +121,7 @@ jobs:
             --enable-protocol=file \
             --enable-demuxer=mov \
             --enable-parser=aac,h264,hevc \
-            --enable-decoder=aac,h264,hevc \
+            --enable-decoder=aac,h264,hevc,mov_text \
             --enable-swresample \
             --enable-swscale
           make -j2
@@ -159,3 +159,15 @@ jobs:
           go test -count=1
           -run '^TestFFmpegMCPIntegrationAndTorture$' -v
           ./examples/mediaplayer/desktop
+
+      - name: Generate multilingual fixture
+        run: python3 scripts/create-multitrack-fixture.py .ci-cache/media/multitrack.mp4
+
+      - name: Run multilingual playback and subtitle integration
+        env:
+          AVEBI_MCP_TEST_MEDIA: ${{ github.workspace }}/.ci-cache/media/multitrack.mp4
+          AVEBI_MCP_MULTITRACK: "1"
+        run: >-
+          xvfb-run -a -s "-screen 0 1280x720x24"
+          go test -count=1 -timeout=120s
+          -run '^TestFFmpegMCPMultitrack$' -v ./examples/mediaplayer/desktop

@@ -22,15 +22,21 @@ var (
 
 // Player is a video player backed by go-ffmpeg-ffi.
 type Player struct {
-	controller        playbackController
-	currentFrame      *ebiten.Image
-	currentPresOffset time.Duration
-	videoCodec        string
-	videoFrameRateNum int
-	videoFrameRateDen int
-	onBlackFrame      bool
-	yuvShader         *ebiten.Shader
-	yuvImage          *ebiten.Image
+	controller               playbackController
+	currentFrame             *ebiten.Image
+	currentPresOffset        time.Duration
+	videoCodec               string
+	videoFrameRateNum        int
+	videoFrameRateDen        int
+	onBlackFrame             bool
+	yuvShader                *ebiten.Shader
+	yuvImage                 *ebiten.Image
+	source                   string
+	trackInfo                backendMediaInfo
+	rejectSampleRateMismatch bool
+	subtitleIndex            int
+	subtitles                subtitleTimeline
+	closed                   bool
 }
 
 func NewPlayer(videoFilename string) (*Player, error) {
@@ -42,6 +48,9 @@ type PlayerOptions struct {
 	// DisableAudio ignores the media's audio streams and does not require an
 	// Ebitengine audio context.
 	DisableAudio bool
+	// AudioTrack selects an absolute container stream index on open. Nil uses
+	// FFmpeg's default, and -1 disables audio. It cannot be combined with DisableAudio.
+	AudioTrack *int
 
 	// RejectSampleRateMismatch makes opening fail with ErrBadSampleRate when the
 	// media and Ebitengine audio context use different sample rates. By default,
@@ -59,6 +68,9 @@ type PlayerOptions struct {
 func NewPlayerWithOptions(videoFilename string, options *PlayerOptions) (*Player, error) {
 	if options == nil {
 		options = &PlayerOptions{}
+	}
+	if options.DisableAudio && options.AudioTrack != nil {
+		return nil, errors.New("avebi: AudioTrack and DisableAudio cannot be combined")
 	}
 	return newFFmpegPlayer(videoFilename, options.DisableAudio, options, nil)
 }
@@ -118,6 +130,7 @@ func newFFmpegPlayer(source string, ignoreAudio bool, playerOptions *PlayerOptio
 	opts := backendOpenOptions{DisableAudio: ignoreAudio}
 	if playerOptions != nil {
 		opts.UseYUVShader = playerOptions.UseYUVShader
+		opts.AudioTrack = playerOptions.AudioTrack
 	} else if streamOptions != nil {
 		opts.UseYUVShader = streamOptions.UseYUVShader
 	}
@@ -178,6 +191,12 @@ func newFFmpegPlayer(source string, ignoreAudio bool, playerOptions *PlayerOptio
 		videoFrameRateNum: info.Video.FrameRateNum,
 		videoFrameRateDen: info.Video.FrameRateDen,
 		onBlackFrame:      true,
+		source:            source,
+		trackInfo:         info,
+		subtitleIndex:     -1,
+	}
+	if playerOptions != nil {
+		player.rejectSampleRateMismatch = playerOptions.RejectSampleRateMismatch
 	}
 	if opts.UseYUVShader {
 		shader, err := loadYUV420Shader()
@@ -280,6 +299,11 @@ func (p *Player) SetLooping(looping bool)          { p.controller.SetLooping(loo
 func (p *Player) GetLooping() bool                 { return p.controller.GetLooping() }
 func (p *Player) Error() error                     { return p.controller.Error() }
 func (p *Player) Close() error {
+	if p.closed {
+		return nil
+	}
+	p.closed = true
+	p.subtitles = subtitleTimeline{}
 	err := p.controller.Close()
 	p.currentFrame.Deallocate()
 	if p.yuvImage != nil {

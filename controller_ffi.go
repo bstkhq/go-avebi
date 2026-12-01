@@ -222,7 +222,10 @@ func (c *ffiLocalController) Seek(position time.Duration) (*backendFrame, error)
 		return nil, err
 	}
 	c.noLockResetPlayback(position)
+	return c.noLockFinishSeek(position, previousState, false)
+}
 
+func (c *ffiLocalController) noLockFinishSeek(position time.Duration, previousState PlaybackState, keepPosition bool) (*backendFrame, error) {
 	if c.info.Duration > 0 && position >= c.info.Duration {
 		c.staticPosition = c.info.Duration
 		c.referencePosition = c.info.Duration
@@ -235,7 +238,7 @@ func (c *ffiLocalController) Seek(position time.Duration) (*backendFrame, error)
 	if err != nil {
 		return nil, err
 	}
-	if frame != nil {
+	if frame != nil && !keepPosition {
 		c.staticPosition = frame.PTS
 		c.referencePosition = frame.PTS
 	}
@@ -388,7 +391,11 @@ func (c *ffiLocalController) HasEnded() bool {
 	return c.ended && !c.looping
 }
 
-func (c *ffiLocalController) HasAudio() bool { return c.hasAudio }
+func (c *ffiLocalController) HasAudio() bool {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return c.hasAudio
+}
 
 func (c *ffiLocalController) GetVolume() float64 {
 	c.mutex.Lock()

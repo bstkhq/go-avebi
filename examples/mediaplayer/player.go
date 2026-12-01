@@ -3,6 +3,7 @@
 package mediaplayer
 
 import (
+	"context"
 	"errors"
 	"os"
 	"sync"
@@ -23,25 +24,30 @@ type Options struct {
 // tests. Durations are available to Go callers while the millisecond fields
 // make the same state useful through go-ebiten-mcp.
 type Snapshot struct {
-	State       avebi.PlaybackState `json:"-"`
-	StateName   string              `json:"state"`
-	Position    time.Duration       `json:"-"`
-	PositionMS  int64               `json:"position_ms"`
-	Duration    time.Duration       `json:"-"`
-	DurationMS  int64               `json:"duration_ms"`
-	FramePTS    time.Duration       `json:"-"`
-	FramePTSMS  int64               `json:"frame_pts_ms"`
-	HasEnded    bool                `json:"has_ended"`
-	HasAudio    bool                `json:"has_audio"`
-	Looping     bool                `json:"looping"`
-	Muted       bool                `json:"muted"`
-	Volume      float64             `json:"volume"`
-	VideoWidth  int                 `json:"video_width"`
-	VideoHeight int                 `json:"video_height"`
-	VideoCodec  string              `json:"video_codec"`
-	YUVShader   bool                `json:"yuv_shader"`
-	Updates     uint64              `json:"updates"`
-	Error       string              `json:"error,omitempty"`
+	AudioTrack     int                   `json:"audio_track"`
+	SubtitleTrack  int                   `json:"subtitle_track"`
+	AudioTracks    []avebi.AudioTrack    `json:"audio_tracks,omitempty"`
+	SubtitleTracks []avebi.SubtitleTrack `json:"subtitle_tracks,omitempty"`
+	Subtitles      []avebi.SubtitleCue   `json:"subtitles,omitempty"`
+	State          avebi.PlaybackState   `json:"-"`
+	StateName      string                `json:"state"`
+	Position       time.Duration         `json:"-"`
+	PositionMS     int64                 `json:"position_ms"`
+	Duration       time.Duration         `json:"-"`
+	DurationMS     int64                 `json:"duration_ms"`
+	FramePTS       time.Duration         `json:"-"`
+	FramePTSMS     int64                 `json:"frame_pts_ms"`
+	HasEnded       bool                  `json:"has_ended"`
+	HasAudio       bool                  `json:"has_audio"`
+	Looping        bool                  `json:"looping"`
+	Muted          bool                  `json:"muted"`
+	Volume         float64               `json:"volume"`
+	VideoWidth     int                   `json:"video_width"`
+	VideoHeight    int                   `json:"video_height"`
+	VideoCodec     string                `json:"video_codec"`
+	YUVShader      bool                  `json:"yuv_shader"`
+	Updates        uint64                `json:"updates"`
+	Error          string                `json:"error,omitempty"`
 }
 
 type pendingOpen struct {
@@ -234,6 +240,13 @@ func (g *Game) Snapshot() Snapshot {
 	if g.lastError != nil {
 		snapshot.Error = g.lastError.Error()
 	}
+	if g.player != nil {
+		snapshot.AudioTrack = g.player.SelectedAudioTrack()
+		snapshot.SubtitleTrack = g.player.SelectedSubtitleTrack()
+		snapshot.AudioTracks = g.player.AudioTracks()
+		snapshot.SubtitleTracks = g.player.SubtitleTracks()
+		snapshot.Subtitles, _ = g.player.CurrentSubtitles()
+	}
 	return snapshot
 }
 
@@ -398,6 +411,30 @@ func (g *Game) applyPlaybackControlLocked(input controlInput) {
 		err = g.seekLocked(time.Duration(float64(g.duration) * input.seekRatio))
 	case actionToggleLoop:
 		g.player.SetLooping(!g.player.GetLooping())
+	case actionNextAudio:
+		index := -1
+		for i, track := range g.player.AudioTracks() {
+			if track.Index == g.player.SelectedAudioTrack() {
+				index = i
+				break
+			}
+		}
+		tracks := g.player.AudioTracks()
+		if index+1 < len(tracks) {
+			err = g.player.SelectAudioTrack(tracks[index+1].Index)
+		} else {
+			err = g.player.SelectAudioTrack(-1)
+		}
+	case actionNextSubtitle:
+		index := g.player.SelectedSubtitleTrack()
+		next := -1
+		for _, track := range g.player.SubtitleTracks() {
+			if track.Supported && track.Index > index {
+				next = track.Index
+				break
+			}
+		}
+		err = g.player.SelectSubtitleTrack(context.Background(), next)
 	}
 	g.recordErrorLocked(err)
 }

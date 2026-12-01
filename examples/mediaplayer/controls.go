@@ -32,6 +32,8 @@ const (
 	actionSeekRelative
 	actionSeekAbsolute
 	actionToggleLoop
+	actionNextAudio
+	actionNextSubtitle
 )
 
 type controlInput struct {

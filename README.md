@@ -2,7 +2,7 @@
 
 avebi plays local video and live video streams in
 [Ebitengine](https://ebitengine.org/) applications. It decodes media through
-[go-ffmpeg-ffi](https://github.com/bstkhq/go-ffmpeg-ffi/releases/tag/v1.1.2),
+[go-ffmpeg-ffi](https://github.com/bstkhq/go-ffmpeg-ffi),
 presents decoded video through `ebiten.Image`, and feeds decoded audio to
 Ebitengine's audio context.
 
@@ -10,6 +10,8 @@ Ebitengine's audio context.
 
 - Local playback with play, pause, stop, seek, replay and looping.
 - Optional synchronized audio with volume and mute controls.
+- Selectable audio and embedded text subtitles in one multilingual MP4.
+- External UTF-8 SRT and optional subtitle drawing using the playback clock.
 - Video-only live stream playback with connection and read timeouts.
 - Aspect-ratio-preserving rendering through `avebi.Draw`.
 - Runtime FFmpeg loading through purego.
@@ -36,9 +38,10 @@ libraries were built.
 go get github.com/erparts/go-avebi
 ```
 
-Avebi depends directly on go-ffmpeg-ffi v1.1.2. Applications do not need a
-dependency override. See [development and testing](docs/development.md) for
-the validated changes.
+This branch pins the multitrack go-ffmpeg-ffi revision from
+[PR #49](https://github.com/bstkhq/go-ffmpeg-ffi/pull/49). Applications do not
+need a dependency override. See [development and testing](docs/development.md)
+for the exact dependency and checks.
 
 ### Selecting an FFmpeg installation
 
@@ -176,6 +179,20 @@ player, err := avebi.NewStreamPlayer("rtsp://example.test/live")
 Connection and read deadlines can be configured with
 `NewStreamPlayerWithOptions`.
 
+## Audio languages and subtitles
+
+`AudioTracks` and `SubtitleTracks` expose container indices, language tags,
+titles and codecs. `SelectAudioTrack` changes language at the current position
+while retaining the video decoder. `SelectSubtitleTrack` loads the selected
+embedded text track; `SetSRT` accepts an external UTF-8 SubRip reader.
+
+In `Draw`, call `player.DrawSubtitles(screen, nil)` after drawing the video,
+or render `player.CurrentSubtitles()` using your own typography. Subtitles use
+the playback clock and follow pause, seek and loop. They are disabled initially.
+
+See [multilingual playback](docs/multitrack.md) for a complete selection example,
+an MP4 packaging command, resource limits and failure behavior.
+
 ## Examples
 
 ```sh
@@ -189,6 +206,8 @@ Android host with a file picker adds **Open**. See the
 [`mediaplayer` example](examples/mediaplayer) for Android packaging. The examples
 are instrumented for automated interaction but behave as ordinary Ebitengine
 applications when that instrumentation is not enabled.
+Press **A** to cycle audio tracks (including off) and **C** to cycle supported
+embedded subtitles (including off) in the desktop example.
 
 ## Performance
 
@@ -217,6 +236,11 @@ memory, methodology, and stability results.
 ## Current limitations
 
 - Live streams are video-only.
+- Multitrack selection requires seekable local media. Subtitle selection scans
+  packets synchronously and keeps only the selected text timeline in memory;
+  it does not decode another video or audio track. See the
+  [subtitle limits](docs/multitrack.md#subtitles-and-resource-limits).
+- Multitrack playback has not yet been benchmarked on a physical Raspberry Pi 4.
 - Hardware-decoded video is transferred to CPU-accessible frames. The optional
   shader uploads YUV instead of RGBA, but zero-copy GPU presentation is not
   implemented.

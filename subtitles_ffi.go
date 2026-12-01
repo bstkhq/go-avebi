@@ -1,0 +1,172 @@
+//go:build amd64 || arm64
+
+package avebi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"time"
+
+	"github.com/bstkhq/go-ffmpeg-ffi"
+	"github.com/bstkhq/go-ffmpeg-ffi/avutil"
+)
+
+// SelectedSubtitleTrack returns an absolute stream index, -1 if disabled, or
+// -2 for an external SRT set with SetSRT. Subtitles are disabled on open.
+func (p *Player) SelectedSubtitleTrack() int { return p.subtitleIndex }
+
+// SelectSubtitleTrack loads only the selected text track into a bounded cue
+// timeline using a separate demuxer. It never decodes a second copy of the video
+// or audio. Loading is synchronous and cancellable; failure preserves selection.
+// Selection does not seek or interrupt playback. Use -1 to turn subtitles off.
+func (p *Player) SelectSubtitleTrack(ctx context.Context, index int) error {
+	if p.closed {
+		return errors.New("avebi: player is closed")
+	}
+	if ctx == nil {
+		return errors.New("avebi: nil subtitle context")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := p.controller.(*ffiLocalController); !ok {
+		return ErrTrackSelectionUnavailable
+	}
+	if index == -1 {
+		p.subtitleIndex, p.subtitles = -1, subtitleTimeline{}
+		return nil
+	}
+	if index == p.subtitleIndex {
+		return nil
+	}
+	var selected *SubtitleTrack
+	for i := range p.trackInfo.SubtitleTracks {
+		if p.trackInfo.SubtitleTracks[i].Index == index {
+			selected = &p.trackInfo.SubtitleTracks[i]
+			break
+		}
+	}
+	if selected == nil || !selected.Supported {
+		return fmt.Errorf("avebi: unsupported subtitle track %d", index)
+	}
+	timeline, err := loadEmbeddedSubtitles(ctx, p.source, index)
+	if err != nil {
+		return err
+	}
+	p.subtitleIndex, p.subtitles = index, timeline
+	return nil
+}
+
+// SetSRT replaces the selected subtitles with an external SubRip timeline.
+// It uses the same media clock as embedded subtitles, including seek and loop.
+func (p *Player) SetSRT(reader io.Reader) error {
+	if p.closed {
+		return errors.New("avebi: player is closed")
+	}
+	if _, ok := p.controller.(*ffiLocalController); !ok {
+		return ErrTrackSelectionUnavailable
+	}
+	cues, err := ParseSRT(reader)
+	if err != nil {
+		return err
+	}
+	timeline, err := newSubtitleTimeline(cues)
+	if err != nil {
+		return err
+	}
+	p.subtitleIndex, p.subtitles = -2, timeline
+	return nil
+}
+
+// CurrentSubtitles returns independent plain-text cues at the audio-master
+// playback position. Paused cues stay visible; stopped/ended players show none.
+// Callers can draw them with their own typography or use DrawSubtitles.
+func (p *Player) CurrentSubtitles() ([]SubtitleCue, error) {
+	if p.closed {
+		return nil, errors.New("avebi: player is closed")
+	}
+	if p.subtitleIndex == -1 {
+		return nil, nil
+	}
+	position, err := p.Position()
+	if err != nil {
+		return nil, err
+	}
+	state, err := p.State()
+	if err != nil {
+		return nil, err
+	}
+	if state == Stopped {
+		return nil, nil
+	}
+	return p.subtitles.at(position), nil
+}
+
+func loadEmbeddedSubtitles(ctx context.Context, source string, index int) (subtitleTimeline, error) {
+	d, err := ffmpeg.NewDecoderContext(ctx, source, &ffmpeg.DecoderOptions{Streams: []ffmpeg.MediaType{ffmpeg.MediaTypeSubtitle}})
+	if err != nil {
+		return subtitleTimeline{}, err
+	}
+	defer d.Close()
+	streams, err := d.Streams()
+	if err != nil {
+		return subtitleTimeline{}, err
+	}
+	var decoder *ffmpeg.SubtitleDecoder
+	for i := range streams {
+		if streams[i].Index == index && streams[i].Type == ffmpeg.MediaTypeSubtitle {
+			decoder, err = ffmpeg.NewSubtitleDecoder(&streams[i])
+			break
+		}
+	}
+	if err != nil {
+		return subtitleTimeline{}, err
+	}
+	if decoder == nil {
+		return subtitleTimeline{}, fmt.Errorf("avebi: subtitle track %d not found", index)
+	}
+	defer decoder.Close()
+	var cues []SubtitleCue
+	bytes := 0
+	for {
+		packet, err := d.ReadPacketContext(ctx)
+		if err != nil {
+			return subtitleTimeline{}, err
+		}
+		if packet == nil {
+			break
+		}
+		if packet.StreamIndex() != index {
+			_ = packet.Free()
+			continue
+		}
+		subtitle, err := decoder.Decode(packet)
+		_ = packet.Free()
+		if err != nil {
+			return subtitleTimeline{}, err
+		}
+		if subtitle == nil || subtitle.Text == "" {
+			continue
+		}
+		if subtitle.PTS == avutil.AV_NOPTS_VALUE {
+			return subtitleTimeline{}, errors.New("avebi: subtitle has no timestamp")
+		}
+		if subtitle.PTS < 0 || subtitle.PTS > math.MaxInt64/int64(time.Microsecond) {
+			return subtitleTimeline{}, errors.New("avebi: subtitle timestamp out of range")
+		}
+		base := time.Duration(subtitle.PTS) * time.Microsecond
+		if subtitle.EndTime > time.Duration(math.MaxInt64)-base {
+			return subtitleTimeline{}, errors.New("avebi: subtitle end overflows")
+		}
+		text := subtitlePlainText(subtitle.Text, subtitle.Type == ffmpeg.SubtitleTypeASS)
+		bytes += len(text)
+		if bytes > maxSubtitleBytes || len(cues) >= maxSubtitleCues {
+			return subtitleTimeline{}, errors.New("avebi: embedded subtitle limit exceeded")
+		}
+		cues = append(cues, SubtitleCue{base + subtitle.StartTime, base + subtitle.EndTime, text})
+	}
+	return newSubtitleTimeline(cues)
+}

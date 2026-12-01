@@ -5,7 +5,9 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image/png"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
@@ -92,6 +94,95 @@ func TestFFmpegMCPIntegrationAndTorture(t *testing.T) {
 	if crash := driver.Runtime().Crash(); crash != nil {
 		t.Fatalf("game crashed in %s at tick %d: %v\n%s", crash.Phase, crash.Tick, crash.Value, crash.Stack)
 	}
+}
+
+func TestFFmpegMCPMultitrack(t *testing.T) {
+	if os.Getenv("AVEBI_MCP_MULTITRACK") != "1" {
+		t.Skip("set AVEBI_MCP_MULTITRACK with the multilingual fixture")
+	}
+	driver := ebitenmcp.T(t)
+	driver.Timeout = 30 * time.Second
+	t.Cleanup(func() { driver.WithGame(func(current ebiten.Game) { _ = current.(*mediaplayer.Game).Close() }) })
+	driver.Tap(ebiten.KeyS)
+	initial := mcpSnapshot(t, driver)
+	if len(initial.AudioTracks) != 3 || len(initial.SubtitleTracks) != 3 {
+		t.Fatalf("expected three audio/subtitle tracks: %+v", initial)
+	}
+	var previousPixels []byte
+	for i, language := range []string{"spa", "eng", "cat"} {
+		seekMCPPlayer(t, driver, 750*time.Millisecond)
+		before := mcpSnapshot(t, driver)
+		for n := 0; n < 4 && mcpSnapshot(t, driver).AudioTrack != initial.AudioTracks[i].Index; n++ {
+			driver.Tap(ebiten.KeyA)
+		}
+		driver.Tap(ebiten.KeyC)
+		snapshot := mcpSnapshot(t, driver)
+		if snapshot.State != avebi.Paused || snapshot.Position < before.Position || snapshot.Position > before.Position+time.Millisecond {
+			t.Fatalf("paused language switch moved clock: before %+v after %+v", before, snapshot)
+		}
+		if snapshot.AudioTrack != initial.AudioTracks[i].Index || snapshot.SubtitleTrack != initial.SubtitleTracks[i].Index || snapshot.SubtitleTracks[i].Language != language || len(snapshot.Subtitles) == 0 {
+			t.Fatalf("subtitle selection: %+v", snapshot)
+		}
+		capture := driver.Screenshot()
+		if i > 0 && bytes.Equal(previousPixels, capture.Pix) {
+			t.Fatal("rendered language did not change")
+		}
+		previousPixels = append(previousPixels[:0], capture.Pix...)
+		if dir := os.Getenv("AVEBI_MCP_CAPTURE_DIR"); dir != "" {
+			file, err := os.Create(filepath.Join(dir, "subtitles-"+language+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(file, capture)
+			closeErr := file.Close()
+			if err != nil || closeErr != nil {
+				t.Fatalf("capture: %v %v", err, closeErr)
+			}
+		}
+		driver.Tap(ebiten.KeySpace)
+		waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+			return s.State == avebi.Playing && s.Position > snapshot.Position+150*time.Millisecond && mcpAVSynced(s)
+		})
+		driver.Tap(ebiten.KeySpace)
+	}
+	for i := 0; i < 24; i++ {
+		before := mcpSnapshot(t, driver)
+		driver.Tap(ebiten.KeyA)
+		after := mcpSnapshot(t, driver)
+		if after.State != avebi.Paused || after.Position < before.Position || after.Position > before.Position+time.Millisecond {
+			t.Fatalf("repeat paused switch moved position: %s -> %s", before.Position, after.Position)
+		}
+		if after.Error != "" {
+			t.Fatal(after.Error)
+		}
+	}
+	driver.Tap(ebiten.KeySpace)
+	for i := 0; i < 6; i++ {
+		seekMCPPlayer(t, driver, 500*time.Millisecond)
+		driver.Tap(ebiten.KeyA)
+		waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+			return s.State == avebi.Playing && s.Position > 650*time.Millisecond && mcpAVSynced(s)
+		})
+	}
+	seekMCPPlayer(t, driver, initial.Duration-100*time.Millisecond)
+	ended := waitMCPSnapshot(t, driver, 5*time.Second, func(s mcpTortureSnapshot) bool { return s.HasEnded && s.State == avebi.Stopped })
+	if len(ended.Subtitles) != 0 {
+		t.Fatal("subtitle remains after EOF")
+	}
+	driver.Tap(ebiten.KeyA)
+	after := mcpSnapshot(t, driver)
+	if !after.HasEnded || after.State != avebi.Stopped {
+		t.Fatal("EOF selection restarted playback")
+	}
+	driver.Tap(ebiten.KeySpace)
+	waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+		return s.State == avebi.Playing && s.Position > 300*time.Millisecond && !s.HasEnded
+	})
+	driver.Tap(ebiten.KeyL)
+	seekMCPPlayer(t, driver, initial.Duration-100*time.Millisecond)
+	waitMCPSnapshot(t, driver, 5*time.Second, func(s mcpTortureSnapshot) bool {
+		return s.Looping && s.State == avebi.Playing && s.Position >= 300*time.Millisecond && s.Position < time.Second && len(s.Subtitles) > 0
+	})
 }
 
 func runMCPControlIntegration(t *testing.T, driver *ebitenmcp.Driver) {

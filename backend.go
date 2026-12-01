@@ -29,6 +29,7 @@ type mediaDecoder interface {
 
 type backendOpenOptions struct {
 	DisableAudio     bool
+	AudioTrack       *int
 	OutputSampleRate int
 	UseYUVShader     bool
 	Live             bool
@@ -40,9 +41,12 @@ type backendOpenOptions struct {
 }
 
 type backendMediaInfo struct {
-	Duration time.Duration
-	Video    *backendVideoInfo
-	Audio    *backendAudioInfo
+	Duration       time.Duration
+	Video          *backendVideoInfo
+	Audio          *backendAudioInfo
+	AudioIndex     int
+	AudioTracks    []AudioTrack
+	SubtitleTracks []SubtitleTrack
 }
 
 type backendVideoInfo struct {

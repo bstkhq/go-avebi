@@ -2,6 +2,7 @@ package mediaplayer
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"time"
 
@@ -22,6 +23,13 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	layout := newControlLayout(screen.Bounds().Dx(), screen.Bounds().Dy(), g.filePicker != nil)
 	g.drawDiagnostics(screen, layout.width)
 	g.drawControls(screen, layout)
+	if g.player != nil {
+		g.recordErrorLocked(g.player.DrawSubtitles(screen, &avebi.SubtitleStyle{
+			Bounds:   image.Rect(controlMargin, max(24, layout.panelY-72), layout.width-controlMargin, layout.panelY-8),
+			FontSize: 20,
+		}))
+		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("A: audio %d   C: subtitles %d", g.player.SelectedAudioTrack(), g.player.SelectedSubtitleTrack()), 8, 24)
+	}
 	if g.lastError != nil {
 		ebitenutil.DebugPrintAt(screen, g.lastError.Error(), controlMargin, 28)
 	}
@@ -48,6 +56,10 @@ func readControlInput(layout controlLayout) controlInput {
 		return controlInput{action: actionStop}
 	case inpututil.IsKeyJustPressed(ebiten.KeyL):
 		return controlInput{action: actionToggleLoop}
+	case inpututil.IsKeyJustPressed(ebiten.KeyA):
+		return controlInput{action: actionNextAudio}
+	case inpututil.IsKeyJustPressed(ebiten.KeyC):
+		return controlInput{action: actionNextSubtitle}
 	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
 		return controlInput{action: actionSeekRelative, seekDelta: -time.Second}
 	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
