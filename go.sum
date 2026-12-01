@@ -1,7 +1,7 @@
 github.com/bstkhq/go-ebiten-mcp v0.1.0 h1:G09HcOnJ2JY5qVbgv93WWd+YE0huoj/lJtU9EwICd3Q=
 github.com/bstkhq/go-ebiten-mcp v0.1.0/go.mod h1:rn5pTquNdO3Mrcxy14lV8A9F52K2MdfDJViNK6SrSW0=
-github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201053642-c7cbca608efc h1:anRKgPxXPlIFWF506/bTVN9eD1OhPSrygkBhnsKxVM8=
-github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201053642-c7cbca608efc/go.mod h1:/lmTjYXTFul0EgnUzRU4EfnUUKQZ2eaY72YnX+oUYos=
+github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201095051-d9d6c267af9e h1:tAPF4RmsF4hNW8a04QxXz5eQlTK+sKJNs8eslyEpiug=
+github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201095051-d9d6c267af9e/go.mod h1:/lmTjYXTFul0EgnUzRU4EfnUUKQZ2eaY72YnX+oUYos=
 github.com/ebitengine/gomobile v0.0.0-20250923094054-ea854a63cce1 h1:+kz5iTT3L7uU+VhlMfTb8hHcxLO3TlaELlX8wa4XjA0=
 github.com/ebitengine/gomobile v0.0.0-20250923094054-ea854a63cce1/go.mod h1:lKJoeixeJwnFmYsBny4vvCJGVFc3aYDalhuDsfZzWHI=
 github.com/ebitengine/hideconsole v1.0.0 h1:5J4U0kXF+pv/DhiXt5/lTz0eO5ogJ1iXb8Yj1yReDqE=

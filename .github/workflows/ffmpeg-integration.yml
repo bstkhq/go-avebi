@@ -15,13 +15,25 @@ concurrency:
 
 jobs:
   integration:
-    name: FFmpeg ${{ matrix.ffmpeg }} (${{ matrix.status }})
-    runs-on: ubuntu-24.04
+    name: FFmpeg ${{ matrix.release }} (${{ matrix.arch || 'amd64' }}, ${{ matrix.status }})
+    runs-on: ${{ matrix.runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
+          - ffmpeg: 5
+            release: 5.1.9
+            sha256: d9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176
+            arch: amd64
+            runner: ubuntu-24.04
+            status: required
+          - ffmpeg: 5
+            release: 5.1.9
+            sha256: d9b593bb2ba93d4b50f74177e0cdcd41747e708596367deed0c30348a71dd176
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            status: required
           - ffmpeg: 6
             release: 6.1.6
             sha256: d4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a
@@ -94,7 +106,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .ci-cache/ffmpeg-${{ matrix.release }}
-          key: ffmpeg-${{ matrix.release }}-linux-x64-h264-aac-movtext-v3
+          key: ffmpeg-${{ matrix.release }}-linux-${{ matrix.arch || 'amd64' }}-h264-aac-movtext-v3
 
       - name: Build FFmpeg ${{ matrix.release }} shared libraries
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'

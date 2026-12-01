@@ -79,6 +79,7 @@ func TestFFmpegRuntimeMajor(t *testing.T) {
 		t.Fatalf("%s must be an integer: %v", expectedFFmpegMajorEnv, err)
 	}
 	want, ok := map[int][3]int{
+		5: {57, 59, 59},
 		6: {58, 60, 60},
 		7: {59, 61, 61},
 		8: {60, 62, 62},

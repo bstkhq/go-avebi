@@ -9,14 +9,14 @@ the project [README](../README.md).
 This branch pins the multitrack prerequisite from go-ffmpeg-ffi PR #49:
 
 ```text
-github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201053642-c7cbca608efc
+github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201095051-d9d6c267af9e
 ```
 
 The dependency includes the fixes required by avebi:
 
 - the correct FFmpeg 6 `AVFrame` audio layout;
 - the correct `swr_convert` argument order;
-- runtime ABI selection and validation for FFmpeg 6 through 9;
+- runtime ABI selection and validation for FFmpeg 5.1 through 9;
 - automatic platform-aware hardware decoding with software fallback.
 - reusable hardware-device contexts across repeated player opens.
 - independent stream descriptions, transactional audio selection and bounded
@@ -27,16 +27,18 @@ This is a normal module dependency. Downstream applications do not need a
 
 ## Compatibility CI
 
-`.github/workflows/ffmpeg-integration.yml` runs required jobs for FFmpeg 6, 7,
-8 and 9. Each job:
+`.github/workflows/ffmpeg-integration.yml` runs required jobs for FFmpeg 5.1, 6,
+7, 8 and 9 on Linux `amd64`, plus FFmpeg 5.1 on native Linux `arm64`. Each job:
 
 1. generates a short H.264/AAC fixture;
 2. asserts the loaded libavutil, libavcodec and libavformat family;
 3. runs the complete Go test suite with a paced audio sink;
 4. drives the media-player example through the go-ebiten-mcp API for 100 control
-   and stress cycles.
+   and stress cycles;
+5. verifies three audio and subtitle languages, paused/running switching,
+   audio off/on, EOF, replay and looping on a 720p multilingual fixture.
 
-The jobs build the pinned FFmpeg 6.1.6, 7.1.5, 8.1.2 and 9.0.1 release tarballs
+The jobs build the pinned FFmpeg 5.1.9, 6.1.6, 7.1.5, 8.1.2 and 9.0.1 release tarballs
 and cache the results. This makes ABI selection deterministic instead of relying
 on the runner's system packages.
 
@@ -67,8 +69,8 @@ AVEBI_TEST_AUDIO=1 \
   ebitenmcp run --gpu -- go test -count=1 ./...
 ```
 
-`AVEBI_EXPECT_FFMPEG_MAJOR` accepts `6`, `7`, `8` or `9` and verifies the actual core
-libraries loaded by go-ffmpeg-ffi.
+`AVEBI_EXPECT_FFMPEG_MAJOR` accepts `5` (5.1 only), `6`, `7`, `8` or `9` and
+verifies the actual core libraries loaded by go-ffmpeg-ffi.
 
 ## go-ebiten-mcp integration and stress test
 
@@ -77,6 +79,12 @@ mobile examples through the go-ebiten-mcp Go API. It exercises play, pause,
 paused seek, resume, stop, natural EOF, replay and looping. It also captures an
 offscreen frame and watches the Go heap, process RSS, goroutine count and open
 file descriptors for suspicious growth.
+
+Record the CPU limit and `GOMAXPROCS` when comparing RSS samples. Native
+allocator arenas and GPU drivers contribute to process RSS independently of the
+Go heap. A 64-thread workstation is not equivalent to a four-core deployment.
+Use a declared CPU budget for repeatable deployment qualification; do not raise
+memory thresholds or trim the native allocator inside the acceptance test.
 
 ```sh
 AVEBI_MCP_TEST_MEDIA=/path/to/video-with-audio.mp4 \

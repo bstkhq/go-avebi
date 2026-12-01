@@ -22,12 +22,13 @@ Ebitengine's audio context.
 
 - Go 1.25 or newer.
 - Ebitengine 2.9.9.
-- FFmpeg 6.x, 7.x, 8.x or 9.x shared libraries available at runtime.
+- FFmpeg 5.1.x, 6.x, 7.x, 8.x or 9.x shared libraries available at runtime.
 - A supported 64-bit target: Linux, macOS, Windows, Android or iOS on the
   architectures listed in the [platform matrix](docs/platforms.md).
 
-The integration suite validates Linux `amd64` with FFmpeg 6.1.6, 7.1.5, 8.1.2
-and 9.0.1. Platform CI also validates native playback on the desktop targets
+The integration suite validates Linux `amd64` with FFmpeg 5.1.9, 6.1.6, 7.1.5,
+8.1.2 and 9.0.1, and FFmpeg 5.1.9 on native Linux `arm64`. FFmpeg 5.0 is not
+supported. Platform CI also validates native playback on the desktop targets
 where GitHub provides runners and compiles Ebitengine bindings for Android and
 iOS. Codec and container availability still depends on how the installed FFmpeg
 libraries were built.
