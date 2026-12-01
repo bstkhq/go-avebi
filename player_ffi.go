@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -32,6 +34,8 @@ type Player struct {
 	yuvShader                *ebiten.Shader
 	yuvImage                 *ebiten.Image
 	source                   string
+	defaultAudioSource       string
+	defaultAudioSourceInfo   os.FileInfo
 	trackInfo                backendMediaInfo
 	rejectSampleRateMismatch bool
 	subtitleIndex            int
@@ -123,6 +127,17 @@ func NewStreamPlayerWithOptions(videoFilename string, options *StreamOptions) (*
 }
 
 func newFFmpegPlayer(source string, playerOptions *PlayerOptions, streamOptions *StreamOptions) (*Player, error) {
+	// An initially silent local player may later need a separate probe to
+	// recover FFmpeg's default audio choice. Record the original file first.
+	var defaultSource string
+	var defaultSourceInfo os.FileInfo
+	if streamOptions == nil && playerOptions != nil && (playerOptions.DisableAudio || playerOptions.AudioTrack == -1) {
+		if path, err := filepath.Abs(source); err == nil {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				defaultSource, defaultSourceInfo = path, info
+			}
+		}
+	}
 	backend := newMediaBackend()
 	opts := backendOpenOptions{}
 	if playerOptions != nil {
@@ -185,15 +200,17 @@ func newFFmpegPlayer(source string, playerOptions *PlayerOptions, streamOptions 
 	)
 	frameImage.Fill(color.Black)
 	player := &Player{
-		controller:        controller,
-		currentFrame:      frameImage,
-		videoCodec:        info.Video.Codec,
-		videoFrameRateNum: info.Video.FrameRateNum,
-		videoFrameRateDen: info.Video.FrameRateDen,
-		onBlackFrame:      true,
-		source:            source,
-		trackInfo:         info,
-		subtitleIndex:     -1,
+		controller:             controller,
+		currentFrame:           frameImage,
+		videoCodec:             info.Video.Codec,
+		videoFrameRateNum:      info.Video.FrameRateNum,
+		videoFrameRateDen:      info.Video.FrameRateDen,
+		onBlackFrame:           true,
+		source:                 source,
+		defaultAudioSource:     defaultSource,
+		defaultAudioSourceInfo: defaultSourceInfo,
+		trackInfo:              info,
+		subtitleIndex:          -1,
 	}
 	if playerOptions != nil {
 		player.rejectSampleRateMismatch = playerOptions.RejectSampleRateMismatch

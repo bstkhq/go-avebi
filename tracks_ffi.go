@@ -3,8 +3,10 @@
 package avebi
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/bstkhq/go-ffmpeg-ffi"
@@ -149,15 +151,53 @@ func (p *Player) defaultAudioStream() (int, error) {
 	if p.trackInfo.DefaultAudioIndex >= 0 || len(p.trackInfo.AudioTracks) == 0 {
 		return p.trackInfo.DefaultAudioIndex, nil
 	}
-	d, err := ffmpeg.NewDecoder(p.source, &ffmpeg.DecoderOptions{Streams: []ffmpeg.MediaType{ffmpeg.MediaTypeAudio}})
+	if p.defaultAudioSourceInfo == nil {
+		return -1, errors.New("avebi: resolving default audio after a silent open requires an unchanged regular local file")
+	}
+	current, err := os.Stat(p.defaultAudioSource)
+	if err != nil {
+		return -1, err
+	}
+	if !sameDefaultAudioSource(p.defaultAudioSourceInfo, current) {
+		return -1, errors.New("avebi: source changed since the silent open")
+	}
+	file, err := os.Open(p.defaultAudioSource)
+	if err != nil {
+		return -1, err
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil {
+		return -1, err
+	}
+	if !sameDefaultAudioSource(p.defaultAudioSourceInfo, opened) {
+		return -1, errors.New("avebi: source changed before default audio probe")
+	}
+	// Probe the verified descriptor, not its pathname, so a later rename cannot
+	// redirect the demuxer. No playback codec is opened by this query.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	d, err := ffmpeg.NewDecoderFromReaderContext(ctx, file, &ffmpeg.DecoderOptions{Streams: []ffmpeg.MediaType{ffmpeg.MediaTypeAudio}})
 	if err != nil {
 		return -1, err
 	}
 	defer d.Close()
+	current, err = file.Stat()
+	if err != nil {
+		return -1, err
+	}
+	if !sameDefaultAudioSource(p.defaultAudioSourceInfo, current) {
+		return -1, errors.New("avebi: source changed during default audio probe")
+	}
 	if stream := d.AudioStream(); stream != nil {
 		p.trackInfo.DefaultAudioIndex = stream.Index
 	}
 	return p.trackInfo.DefaultAudioIndex, nil
+}
+
+func sameDefaultAudioSource(original, current os.FileInfo) bool {
+	return current.Mode().IsRegular() && os.SameFile(original, current) &&
+		original.Size() == current.Size() && original.ModTime().Equal(current.ModTime())
 }
 
 type audioTrackSelector interface {

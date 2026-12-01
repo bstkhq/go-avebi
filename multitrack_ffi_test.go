@@ -354,3 +354,75 @@ func TestDefaultAudioIsRestoredAfterExplicitSelection(t *testing.T) {
 		_ = p.Close()
 	}
 }
+
+func TestDefaultAudioRejectsChangedSilentSource(t *testing.T) {
+	original, err := os.ReadFile(multitrackFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"replaced", "modified", "removed", "directory"} {
+		t.Run(change, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "original.mp4")
+			if err := os.WriteFile(path, original, 0600); err != nil {
+				t.Fatal(err)
+			}
+			p, err := NewPlayerWithOptions(path, &PlayerOptions{AudioTrack: -1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			if err := p.Seek(time.Second); err != nil {
+				t.Fatal(err)
+			}
+			position, err := p.Position()
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, err := p.State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "replaced":
+				replacement := path + ".new"
+				if err := os.WriteFile(replacement, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, path); err != nil {
+					t.Fatal(err)
+				}
+			case "modified":
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, info.ModTime().Add(time.Hour), info.ModTime().Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if change == "directory" {
+					if err := os.Mkdir(path, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := p.SelectAudioTrack(0); err == nil {
+				t.Fatal("changed source accepted")
+			}
+			after, err := p.Position()
+			if err != nil {
+				t.Fatal(err)
+			}
+			afterState, err := p.State()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.SelectedAudioTrack() != -1 || after != position || state != afterState {
+				t.Fatalf("failed lookup mutated playback: track=%d time=%v state=%v", p.SelectedAudioTrack(), after, afterState)
+			}
+		})
+	}
+}
