@@ -40,9 +40,9 @@ func TestSilentFIFOOpenUsesTheFirstProducer(t *testing.T) {
 		t.Skip("ffmpeg executable required")
 	}
 	directory := t.TempDir()
-	media := filepath.Join(directory, "input.ts")
+	media := filepath.Join(directory, "input.mp4")
 	cmd := exec.Command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=10:d=1",
-		"-c:v", "libx264", "-preset", "ultrafast", "-f", "mpegts", media)
+		"-c:v", "libx264", "-preset", "ultrafast", "-movflags", "empty_moov+frag_keyframe+default_base_moof", media)
 	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fixture: %v\n%s", err, out)
@@ -51,7 +51,7 @@ func TestSilentFIFOOpenUsesTheFirstProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fifo := filepath.Join(directory, "stream.ts")
+	fifo := filepath.Join(directory, "stream.mp4")
 	if err := syscall.Mkfifo(fifo, 0600); err != nil {
 		t.Fatal(err)
 	}
