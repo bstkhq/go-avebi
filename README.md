@@ -39,10 +39,10 @@ libraries were built.
 go get github.com/erparts/go-avebi
 ```
 
-This branch pins the multitrack go-ffmpeg-ffi revision from
-[PR #49](https://github.com/bstkhq/go-ffmpeg-ffi/pull/49). Applications do not
-need a dependency override. See [development and testing](docs/development.md)
-for the exact dependency and checks.
+This branch pins a prerelease of go-ffmpeg-ffi for the open-input `BestStream`
+query in [PR #53](https://github.com/bstkhq/go-ffmpeg-ffi/pull/53), which must
+merge before this branch. Applications do not need a dependency override. See
+[development and testing](docs/development.md) for the exact dependency and checks.
 
 ### Selecting an FFmpeg installation
 

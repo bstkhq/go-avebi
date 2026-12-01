@@ -6,11 +6,17 @@ the project [README](../README.md).
 
 ## go-ffmpeg-ffi dependency
 
-This branch pins the multitrack prerequisite from go-ffmpeg-ffi PR #49:
+This branch pins the open-input stream query from
+[go-ffmpeg-ffi PR #53](https://github.com/bstkhq/go-ffmpeg-ffi/pull/53), on top of
+the released v1.2.0 multitrack support:
 
 ```text
-github.com/bstkhq/go-ffmpeg-ffi v1.1.3-0.20261201095051-d9d6c267af9e
+github.com/bstkhq/go-ffmpeg-ffi v1.2.1-0.20261201144338-4c2b801f3cbe
 ```
+
+PR #53 remains a prerequisite for merging this branch. After it merges, update
+the pin to the published release when available and remove the temporary
+prerequisite notes here and in the README.
 
 The dependency includes the fixes required by avebi:
 
@@ -20,7 +26,9 @@ The dependency includes the fixes required by avebi:
 - automatic platform-aware hardware decoding with software fallback.
 - reusable hardware-device contexts across repeated player opens.
 - independent stream descriptions, transactional audio selection and bounded
-  text subtitle decoding from [PR #49](https://github.com/bstkhq/go-ffmpeg-ffi/pull/49).
+  text subtitle decoding released in v1.2.0;
+- `BestStream` queries on the existing input, allowing silent opens to retain
+  the native default without reopening the source.
 
 This is a normal module dependency. Downstream applications do not need a
 `replace` directive.
