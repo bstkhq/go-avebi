@@ -6,17 +6,14 @@ the project [README](../README.md).
 
 ## go-ffmpeg-ffi dependency
 
-This branch pins the open-input stream query from
-[go-ffmpeg-ffi PR #53](https://github.com/bstkhq/go-ffmpeg-ffi/pull/53), on top of
-the released v1.2.0 multitrack support:
+Avebi uses the published go-ffmpeg-ffi release with multitrack support and
+preferred-stream queries on the existing input:
 
 ```text
-github.com/bstkhq/go-ffmpeg-ffi v1.2.1-0.20261201144338-4c2b801f3cbe
+github.com/bstkhq/go-ffmpeg-ffi v1.3.0
 ```
 
-PR #53 remains a prerequisite for merging this branch. After it merges, update
-the pin to the published release when available and remove the temporary
-prerequisite notes here and in the README.
+Applications do not need a dependency override.
 
 The dependency includes the fixes required by avebi:
 
