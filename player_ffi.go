@@ -133,9 +133,13 @@ func newFFmpegPlayer(source string, playerOptions *PlayerOptions, streamOptions 
 	var defaultSourceInfo os.FileInfo
 	if streamOptions == nil && playerOptions != nil && (playerOptions.DisableAudio || playerOptions.AudioTrack == -1) {
 		if path, err := filepath.Abs(source); err == nil {
-			if file, info, err := openDefaultAudioSource(path); err == nil {
-				defaultSource, defaultSourceInfo = path, info
-				_ = file.Close()
+			// Do not connect to a FIFO merely to inspect its identity: opening
+			// and closing a reader can consume its producer's only connection.
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				if file, identity, err := openDefaultAudioSource(path); err == nil {
+					defaultSource, defaultSourceInfo = path, identity
+					_ = file.Close()
+				}
 			}
 		}
 	}
