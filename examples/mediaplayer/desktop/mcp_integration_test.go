@@ -5,7 +5,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
@@ -94,6 +97,111 @@ func TestFFmpegMCPIntegrationAndTorture(t *testing.T) {
 	}
 }
 
+func TestFFmpegMCPMultitrack(t *testing.T) {
+	if os.Getenv("AVEBI_MCP_MULTITRACK") != "1" {
+		t.Skip("set AVEBI_MCP_MULTITRACK with the multilingual fixture")
+	}
+	driver := ebitenmcp.T(t)
+	driver.Timeout = 30 * time.Second
+	t.Cleanup(func() { driver.WithGame(func(current ebiten.Game) { _ = current.(*mediaplayer.Game).Close() }) })
+	driver.Tap(ebiten.KeyS)
+	initial := mcpSnapshot(t, driver)
+	if len(initial.AudioTracks) != 3 || len(initial.SubtitleTracks) != 3 {
+		t.Fatalf("expected three audio/subtitle tracks: %+v", initial)
+	}
+	var previousPixels []byte
+	for i, language := range []string{"spa", "eng", "cat"} {
+		seekMCPPlayer(t, driver, 750*time.Millisecond)
+		before := mcpSnapshot(t, driver)
+		for n := 0; n < 4 && mcpSnapshot(t, driver).AudioTrack != i+1; n++ {
+			driver.Tap(ebiten.KeyA)
+		}
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != i+1; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
+		snapshot := mcpSnapshot(t, driver)
+		if snapshot.State != avebi.Paused || snapshot.Position < before.Position || snapshot.Position > before.Position+time.Millisecond {
+			t.Fatalf("paused language switch moved clock: before %+v after %+v", before, snapshot)
+		}
+		if snapshot.AudioTrack != i+1 || snapshot.SubtitleTrack != i+1 || snapshot.SubtitleTracks[i].Language != language || len(snapshot.Subtitles) == 0 {
+			t.Fatalf("subtitle selection: %+v", snapshot)
+		}
+		capture := driver.Screenshot()
+		pixels := subtitlePixels(capture, snapshot.SubtitleBounds)
+		if i > 0 && bytes.Equal(previousPixels, pixels) {
+			t.Fatal("rendered caption language did not change")
+		}
+		previousPixels = append(previousPixels[:0], pixels...)
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != -1; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
+		off := mcpSnapshot(t, driver)
+		if off.SubtitleTrack != -1 || off.Position != snapshot.Position || off.FramePTS != snapshot.FramePTS {
+			t.Fatal("caption negative control changed video or time")
+		}
+		if bytes.Equal(pixels, subtitlePixels(driver.Screenshot(), snapshot.SubtitleBounds)) {
+			t.Fatal("caption region is identical with subtitles disabled")
+		}
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != i+1; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
+		if dir := os.Getenv("AVEBI_MCP_CAPTURE_DIR"); dir != "" {
+			file, err := os.Create(filepath.Join(dir, "subtitles-"+language+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = png.Encode(file, capture)
+			closeErr := file.Close()
+			if err != nil || closeErr != nil {
+				t.Fatalf("capture: %v %v", err, closeErr)
+			}
+		}
+		driver.Tap(ebiten.KeySpace)
+		waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+			return s.State == avebi.Playing && s.Position > snapshot.Position+150*time.Millisecond && mcpAVSynced(s)
+		})
+		driver.Tap(ebiten.KeySpace)
+	}
+	for i := 0; i < 24; i++ {
+		before := mcpSnapshot(t, driver)
+		driver.Tap(ebiten.KeyA)
+		after := mcpSnapshot(t, driver)
+		if after.State != avebi.Paused || after.Position < before.Position || after.Position > before.Position+time.Millisecond {
+			t.Fatalf("repeat paused switch moved position: %s -> %s", before.Position, after.Position)
+		}
+		if after.Error != "" {
+			t.Fatal(after.Error)
+		}
+	}
+	driver.Tap(ebiten.KeySpace)
+	for i := 0; i < 6; i++ {
+		seekMCPPlayer(t, driver, 500*time.Millisecond)
+		driver.Tap(ebiten.KeyA)
+		waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+			return s.State == avebi.Playing && s.Position > 650*time.Millisecond && mcpAVSynced(s)
+		})
+	}
+	seekMCPPlayer(t, driver, initial.Duration-100*time.Millisecond)
+	ended := waitMCPSnapshot(t, driver, 5*time.Second, func(s mcpTortureSnapshot) bool { return s.HasEnded && s.State == avebi.Stopped })
+	if len(ended.Subtitles) != 0 {
+		t.Fatal("subtitle remains after EOF")
+	}
+	driver.Tap(ebiten.KeyA)
+	after := mcpSnapshot(t, driver)
+	if !after.HasEnded || after.State != avebi.Stopped {
+		t.Fatal("EOF selection restarted playback")
+	}
+	driver.Tap(ebiten.KeySpace)
+	waitMCPSnapshot(t, driver, 3*time.Second, func(s mcpTortureSnapshot) bool {
+		return s.State == avebi.Playing && s.Position > 300*time.Millisecond && !s.HasEnded
+	})
+	driver.Tap(ebiten.KeyL)
+	seekMCPPlayer(t, driver, initial.Duration-100*time.Millisecond)
+	waitMCPSnapshot(t, driver, 5*time.Second, func(s mcpTortureSnapshot) bool {
+		return s.Looping && s.State == avebi.Playing && s.Position >= 300*time.Millisecond && s.Position < time.Second && len(s.Subtitles) > 0
+	})
+}
+
 func runMCPControlIntegration(t *testing.T, driver *ebitenmcp.Driver) {
 	t.Helper()
 
@@ -124,7 +232,11 @@ func runMCPControlIntegration(t *testing.T, driver *ebitenmcp.Driver) {
 	if seeked.State != avebi.Paused {
 		t.Fatalf("state after paused seek = %v, want Paused", seeked.State)
 	}
-	if seeked.FramePTS+50*time.Millisecond < wantSeek || seeked.FramePTS > wantSeek {
+	if seeked.VideoFrameRateNum <= 0 || seeked.VideoFrameRateDen <= 0 {
+		t.Fatal("seek fixture has no frame rate")
+	}
+	frameDuration := time.Second * time.Duration(seeked.VideoFrameRateDen) / time.Duration(seeked.VideoFrameRateNum)
+	if seeked.FramePTS+frameDuration+time.Nanosecond < wantSeek || seeked.FramePTS > wantSeek {
 		t.Fatalf("frame PTS after seek = %s, want frame covering %s", seeked.FramePTS, wantSeek)
 	}
 	_ = driver.Screenshot()
@@ -433,4 +545,16 @@ func goroutineDump() string {
 		return buffer.String()[:limit] + "\n... truncated ..."
 	}
 	return buffer.String()
+}
+
+// Ignore the track-index HUD and playback controls: only actual caption pixels
+// at a fixed video frame can establish that subtitle rendering changed.
+func subtitlePixels(frame *image.RGBA, bounds image.Rectangle) []byte {
+	bounds = bounds.Intersect(frame.Bounds())
+	var pixels []byte
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		i := frame.PixOffset(bounds.Min.X, y)
+		pixels = append(pixels, frame.Pix[i:i+bounds.Dx()*4]...)
+	}
+	return pixels
 }

@@ -7,8 +7,8 @@ qualification are different claims.
 
 | Target | Avebi evidence | FFmpeg delivery |
 | --- | --- | --- |
-| Linux `amd64` | Native runtime; complete FFmpeg 6–9 matrix, real H.264/AAC playback and MCP stress tests. | Shared libraries on the dynamic-loader path. |
-| Linux `arm64` | Native runtime with the distribution FFmpeg and real H.264/AAC media. | Shared libraries on the dynamic-loader path. |
+| Linux `amd64` | Native runtime; complete FFmpeg 5.1–9 matrix, real H.264/AAC playback and MCP stress tests. | Shared libraries on the dynamic-loader path. |
+| Linux `arm64` | Native FFmpeg 5.1 qualification with the same playback, multitrack and MCP stress tests as amd64, plus distribution FFmpeg playback. | Shared libraries on the dynamic-loader path. |
 | macOS `amd64`, `arm64` | Native runtime with Homebrew FFmpeg and real H.264/AAC media. | `.dylib` files on the loader path. |
 | Windows `amd64` | Native runtime with the pinned FFmpeg 9.0.1 shared build and real H.264/AAC media. | `.dll` files on `PATH`. |
 | Windows `arm64` | Complete package and test-binary compilation. Native runtime remains unqualified because the project has no public native runner. | ARM64 `.dll` files on `PATH`. |
@@ -35,6 +35,6 @@ renders decoded frames through `avebi.Draw`. Its Makefile delegates
 Android project generation, AAR binding and APK assembly to
 `apk-ebiten-builder`; CI packages the example for Android.
 
-Applications remain responsible for packaging a coherent FFmpeg 6, 7, 8 or 9
+Applications remain responsible for packaging a coherent FFmpeg 5.1, 6, 7, 8 or 9
 library family. Mobile platforms require `CGO_ENABLED=1` and the native Android
 NDK or Xcode toolchain, as required by PureGo and Ebitengine.

@@ -3,7 +3,9 @@
 package mediaplayer
 
 import (
+	"context"
 	"errors"
+	"image"
 	"os"
 	"sync"
 	"time"
@@ -23,25 +25,33 @@ type Options struct {
 // tests. Durations are available to Go callers while the millisecond fields
 // make the same state useful through go-ebiten-mcp.
 type Snapshot struct {
-	State       avebi.PlaybackState `json:"-"`
-	StateName   string              `json:"state"`
-	Position    time.Duration       `json:"-"`
-	PositionMS  int64               `json:"position_ms"`
-	Duration    time.Duration       `json:"-"`
-	DurationMS  int64               `json:"duration_ms"`
-	FramePTS    time.Duration       `json:"-"`
-	FramePTSMS  int64               `json:"frame_pts_ms"`
-	HasEnded    bool                `json:"has_ended"`
-	HasAudio    bool                `json:"has_audio"`
-	Looping     bool                `json:"looping"`
-	Muted       bool                `json:"muted"`
-	Volume      float64             `json:"volume"`
-	VideoWidth  int                 `json:"video_width"`
-	VideoHeight int                 `json:"video_height"`
-	VideoCodec  string              `json:"video_codec"`
-	YUVShader   bool                `json:"yuv_shader"`
-	Updates     uint64              `json:"updates"`
-	Error       string              `json:"error,omitempty"`
+	SubtitleBounds    image.Rectangle       `json:"subtitle_bounds"`
+	AudioTrack        int                   `json:"audio_track"`
+	SubtitleTrack     int                   `json:"subtitle_track"`
+	AudioTracks       []avebi.AudioTrack    `json:"audio_tracks,omitempty"`
+	SubtitleTracks    []avebi.SubtitleTrack `json:"subtitle_tracks,omitempty"`
+	Subtitles         []avebi.SubtitleCue   `json:"subtitles,omitempty"`
+	State             avebi.PlaybackState   `json:"-"`
+	StateName         string                `json:"state"`
+	Position          time.Duration         `json:"-"`
+	PositionMS        int64                 `json:"position_ms"`
+	Duration          time.Duration         `json:"-"`
+	DurationMS        int64                 `json:"duration_ms"`
+	FramePTS          time.Duration         `json:"-"`
+	FramePTSMS        int64                 `json:"frame_pts_ms"`
+	HasEnded          bool                  `json:"has_ended"`
+	HasAudio          bool                  `json:"has_audio"`
+	Looping           bool                  `json:"looping"`
+	Muted             bool                  `json:"muted"`
+	Volume            float64               `json:"volume"`
+	VideoWidth        int                   `json:"video_width"`
+	VideoHeight       int                   `json:"video_height"`
+	VideoCodec        string                `json:"video_codec"`
+	VideoFrameRateNum int                   `json:"video_frame_rate_num"`
+	VideoFrameRateDen int                   `json:"video_frame_rate_den"`
+	YUVShader         bool                  `json:"yuv_shader"`
+	Updates           uint64                `json:"updates"`
+	Error             string                `json:"error,omitempty"`
 }
 
 type pendingOpen struct {
@@ -56,8 +66,9 @@ type Game struct {
 	mutex sync.Mutex
 	opts  Options
 
-	player *avebi.Player
-	frame  *ebiten.Image
+	player         *avebi.Player
+	frame          *ebiten.Image
+	subtitleBuffer []avebi.SubtitleCue
 
 	filePicker    func()
 	pickerPending bool
@@ -211,28 +222,38 @@ func (g *Game) Snapshot() Snapshot {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 
+	layout := newControlLayout(g.layoutWidth, g.layoutHeight, g.filePicker != nil)
 	snapshot := Snapshot{
-		State:       g.state,
-		StateName:   g.state.String(),
-		Position:    g.position,
-		PositionMS:  g.position.Milliseconds(),
-		Duration:    g.duration,
-		DurationMS:  g.duration.Milliseconds(),
-		FramePTS:    g.framePTS,
-		FramePTSMS:  g.framePTS.Milliseconds(),
-		HasEnded:    g.hasEnded,
-		HasAudio:    g.hasAudio,
-		Looping:     g.looping,
-		Muted:       g.muted,
-		Volume:      g.volume,
-		VideoWidth:  g.videoWidth,
-		VideoHeight: g.videoHeight,
-		VideoCodec:  g.videoCodec,
-		YUVShader:   g.opts.UseYUVShader,
-		Updates:     g.updates,
+		SubtitleBounds: layout.subtitleBounds(),
+		State:          g.state,
+		StateName:      g.state.String(),
+		Position:       g.position,
+		PositionMS:     g.position.Milliseconds(),
+		Duration:       g.duration,
+		DurationMS:     g.duration.Milliseconds(),
+		FramePTS:       g.framePTS,
+		FramePTSMS:     g.framePTS.Milliseconds(),
+		HasEnded:       g.hasEnded,
+		HasAudio:       g.hasAudio,
+		Looping:        g.looping,
+		Muted:          g.muted,
+		Volume:         g.volume,
+		VideoWidth:     g.videoWidth,
+		VideoHeight:    g.videoHeight,
+		VideoCodec:     g.videoCodec,
+		YUVShader:      g.opts.UseYUVShader,
+		Updates:        g.updates,
 	}
 	if g.lastError != nil {
 		snapshot.Error = g.lastError.Error()
+	}
+	if g.player != nil {
+		snapshot.VideoFrameRateNum, snapshot.VideoFrameRateDen = g.player.VideoFrameRate()
+		snapshot.AudioTrack = g.player.SelectedAudioTrack()
+		snapshot.SubtitleTrack = g.player.SelectedSubtitleTrack()
+		snapshot.AudioTracks = g.player.AudioTracks()
+		snapshot.SubtitleTracks = g.player.SubtitleTracks()
+		snapshot.Subtitles, _ = g.player.CurrentSubtitles()
 	}
 	return snapshot
 }
@@ -344,6 +365,7 @@ func (g *Game) closeLocked() error {
 		err = g.player.Close()
 	}
 	g.player = nil
+	g.subtitleBuffer = nil
 	g.frame = nil
 	g.sourcePath = ""
 	g.resetPlaybackStateLocked()
@@ -398,6 +420,25 @@ func (g *Game) applyPlaybackControlLocked(input controlInput) {
 		err = g.seekLocked(time.Duration(float64(g.duration) * input.seekRatio))
 	case actionToggleLoop:
 		g.player.SetLooping(!g.player.GetLooping())
+	case actionNextAudio:
+		current, next := g.player.SelectedAudioTrack(), -1
+		for i := range g.player.AudioTracks() {
+			if i+1 > current {
+				next = i + 1
+				break
+			}
+		}
+		err = g.player.SelectAudioTrack(next)
+	case actionNextSubtitle:
+		index := g.player.SelectedSubtitleTrack()
+		next := -1
+		for i, track := range g.player.SubtitleTracks() {
+			if track.Supported && i+1 > index {
+				next = i + 1
+				break
+			}
+		}
+		err = g.player.SelectSubtitleTrack(context.Background(), next)
 	}
 	g.recordErrorLocked(err)
 }

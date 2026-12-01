@@ -81,8 +81,33 @@ func openFFmpegDecoder(ctx context.Context, source string, opts backendOpenOptio
 	if err != nil {
 		return nil, err
 	}
-
 	info := mediaInfoFromFFmpeg(decoder)
+	audioTracks, subtitleTracks, err := tracksFromFFmpeg(decoder)
+	if err != nil {
+		_ = decoder.Close()
+		return nil, err
+	}
+	info.AudioTracks, info.SubtitleTracks = audioTracks, subtitleTracks
+	info.DefaultAudioIndex, err = decoder.BestStream(ffmpeg.MediaTypeAudio)
+	if err != nil {
+		_ = decoder.Close()
+		return nil, err
+	}
+	if opts.AudioTrack < -1 || opts.AudioTrack > len(audioTracks) {
+		_ = decoder.Close()
+		return nil, fmt.Errorf("avebi: invalid audio track %d", opts.AudioTrack)
+	}
+	if opts.AudioTrack > 0 {
+		index := audioTracks[opts.AudioTrack-1].StreamIndex
+		if index != info.AudioIndex {
+			if err := decoder.SelectAudioStreamContext(ctx, index, 0); err != nil {
+				_ = decoder.Close()
+				return nil, err
+			}
+			selected := mediaInfoFromFFmpeg(decoder)
+			info.Audio, info.AudioIndex = selected.Audio, selected.AudioIndex
+		}
+	}
 	if info.Video == nil || info.Video.Width <= 0 || info.Video.Height <= 0 {
 		_ = decoder.Close()
 		return nil, ErrNoVideo
@@ -109,7 +134,7 @@ func ffmpegDecoderOptions(opts backendOpenOptions) *ffmpeg.DecoderOptions {
 	decoderOpts := &ffmpeg.DecoderOptions{
 		Hardware: &ffmpeg.HWDecoderConfig{DeviceManager: sharedFFmpegHWDevices},
 	}
-	if opts.DisableAudio {
+	if opts.AudioTrack == -1 {
 		decoderOpts.Streams = []ffmpeg.MediaType{ffmpeg.MediaTypeVideo}
 	}
 	if opts.ProbeSize > 0 {
@@ -138,7 +163,7 @@ func ffmpegDecoderOptions(opts backendOpenOptions) *ffmpeg.DecoderOptions {
 }
 
 func mediaInfoFromFFmpeg(decoder *ffmpeg.Decoder) backendMediaInfo {
-	info := backendMediaInfo{Duration: decoder.Duration()}
+	info := backendMediaInfo{Duration: decoder.Duration(), AudioIndex: -1}
 	if stream := decoder.VideoStream(); stream != nil {
 		info.Video = &backendVideoInfo{
 			Width:        stream.Width,
@@ -149,6 +174,7 @@ func mediaInfoFromFFmpeg(decoder *ffmpeg.Decoder) backendMediaInfo {
 		}
 	}
 	if stream := decoder.AudioStream(); stream != nil {
+		info.AudioIndex = stream.Index
 		info.Audio = &backendAudioInfo{
 			SampleRate: stream.SampleRate,
 			Channels:   stream.Channels,
@@ -157,7 +183,11 @@ func mediaInfoFromFFmpeg(decoder *ffmpeg.Decoder) backendMediaInfo {
 	return info
 }
 
-func (d *ffiDecoder) Info() backendMediaInfo { return d.info }
+func (d *ffiDecoder) Info() backendMediaInfo {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	return d.info
+}
 
 func (d *ffiDecoder) ReadFrame(ctx context.Context, videoBuffers *backendVideoBufferPool) (backendFrame, error) {
 	d.mutex.Lock()
@@ -182,6 +212,9 @@ func (d *ffiDecoder) ReadFrame(ctx context.Context, videoBuffers *backendVideoBu
 		converted, ok, err := d.convertFrameLocked(frame, videoBuffers)
 		if err != nil {
 			return backendFrame{}, err
+		}
+		if ok && d.seeking && converted.Kind == backendFrameAudio {
+			ok = trimAudioPreroll(&converted, d.seekTarget)
 		}
 		if !ok || !d.acceptSeekFrameLocked(converted) {
 			recycleBackendFrame(videoBuffers, &converted)
@@ -511,6 +544,29 @@ func (d *ffiDecoder) acceptSeekFrameLocked(frame backendFrame) bool {
 	return ready
 }
 
+// A keyframe seek may return an audio block spanning the target. Retain only
+// samples at or after the requested position, so a language change does not
+// replay preroll or move the audio-master clock backwards.
+func trimAudioPreroll(frame *backendFrame, target time.Duration) bool {
+	if frame.PTS >= target {
+		return true
+	}
+	delta := target - frame.PTS
+	if delta >= frame.Duration || frame.Audio.SampleRate <= 0 || frame.Audio.Channels <= 0 {
+		return false
+	}
+	rate := int64(frame.Audio.SampleRate)
+	skip := int((int64(delta)*rate + int64(time.Second) - 1) / int64(time.Second))
+	stride := 2 * frame.Audio.Channels
+	if skip >= len(frame.Audio.PCM)/stride {
+		return false
+	}
+	frame.Audio.PCM = frame.Audio.PCM[skip*stride:]
+	frame.PTS += time.Duration(int64(skip) * int64(time.Second) / rate)
+	frame.Duration = time.Duration(int64(len(frame.Audio.PCM)/stride) * int64(time.Second) / rate)
+	return true
+}
+
 func (d *ffiDecoder) Seek(position time.Duration) error {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
@@ -525,6 +581,11 @@ func (d *ffiDecoder) Seek(position time.Duration) error {
 	if err := d.decoder.Seek(position); err != nil {
 		return err
 	}
+	d.resetSeekLocked(position)
+	return nil
+}
+
+func (d *ffiDecoder) resetSeekLocked(position time.Duration) {
 	if d.resampler != nil {
 		// Flush would emit delayed samples from before the seek. Close instead so
 		// the next audio frame creates a context with no pre-seek history.
@@ -535,7 +596,6 @@ func (d *ffiDecoder) Seek(position time.Duration) error {
 	d.seekTarget = position
 	d.seekVideoReady = d.info.Video == nil
 	d.seekAudioReady = d.info.Audio == nil
-	return nil
 }
 
 func (d *ffiDecoder) Close() error {

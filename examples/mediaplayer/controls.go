@@ -2,6 +2,7 @@ package mediaplayer
 
 import (
 	"fmt"
+	"image"
 	"time"
 )
 
@@ -32,6 +33,8 @@ const (
 	actionSeekRelative
 	actionSeekAbsolute
 	actionToggleLoop
+	actionNextAudio
+	actionNextSubtitle
 )
 
 type controlInput struct {
@@ -180,4 +183,8 @@ func formatDiagnostics(tps, fps float64, width, height int, codec string) string
 		codec = "--"
 	}
 	return fmt.Sprintf("TPS %.1f | FPS %.1f | Video %s | Codec %s", tps, fps, resolution, codec)
+}
+
+func (l controlLayout) subtitleBounds() image.Rectangle {
+	return image.Rect(controlMargin, max(24, l.panelY-72), l.width-controlMargin, l.panelY-8)
 }

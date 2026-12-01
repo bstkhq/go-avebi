@@ -523,7 +523,7 @@ func TestFFmpegAudioEOFWaitsForPlaybackAndCanReplay(t *testing.T) {
 	if n, err := controller.Read(make([]byte, 4)); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatalf("audio EOF read = %d, %v; want 0, io.EOF", n, err)
 	}
-	position, err := controller.noLockPosition(time.Now())
+	position, err := controller.Position()
 	if err != nil {
 		t.Fatalf("position while draining: %v", err)
 	}
@@ -533,7 +533,7 @@ func TestFFmpegAudioEOFWaitsForPlaybackAndCanReplay(t *testing.T) {
 
 	oldPlayer.position = duration
 	oldPlayer.playing = false
-	position, err = controller.noLockPosition(time.Now())
+	position, err = controller.Position()
 	if err != nil {
 		t.Fatalf("position after drain: %v", err)
 	}
@@ -541,6 +541,11 @@ func TestFFmpegAudioEOFWaitsForPlaybackAndCanReplay(t *testing.T) {
 		t.Fatalf("state after drain = position %s, ended %v, state %v", position, controller.ended, controller.state)
 	}
 
+	// Replay now primes a bounded audio buffer synchronously. Supply a real
+	// first block rather than making the reopened fixture immediately EOF.
+	decoder.frames = []backendFrame{{Kind: backendFrameAudio, Audio: backendAudioFrame{
+		SampleRate: 48000, Channels: 2, PCM: make([]byte, 48000*4/5),
+	}}}
 	if err := controller.Play(); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
@@ -577,7 +582,7 @@ func TestFFmpegAudioLoopRestartsAfterPlaybackDrain(t *testing.T) {
 		return newPlayer, nil
 	}
 
-	position, err := controller.noLockPosition(time.Now())
+	position, err := controller.Position()
 	if err != nil {
 		t.Fatalf("loop position: %v", err)
 	}

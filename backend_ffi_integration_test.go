@@ -19,7 +19,7 @@ const expectedFFmpegMajorEnv = "AVEBI_EXPECT_FFMPEG_MAJOR"
 
 func TestFFmpegDecoderOptionsReuseHardwareDeviceManager(t *testing.T) {
 	first := ffmpegDecoderOptions(backendOpenOptions{})
-	second := ffmpegDecoderOptions(backendOpenOptions{DisableAudio: true})
+	second := ffmpegDecoderOptions(backendOpenOptions{AudioTrack: -1})
 	if first.Hardware == nil || first.Hardware.DeviceManager == nil {
 		t.Fatal("default decoder options do not configure a hardware device manager")
 	}
@@ -79,6 +79,7 @@ func TestFFmpegRuntimeMajor(t *testing.T) {
 		t.Fatalf("%s must be an integer: %v", expectedFFmpegMajorEnv, err)
 	}
 	want, ok := map[int][3]int{
+		5: {57, 59, 59},
 		6: {58, 60, 60},
 		7: {59, 61, 61},
 		8: {60, 62, 62},

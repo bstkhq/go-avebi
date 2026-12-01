@@ -1,8 +1,12 @@
 package mediaplayer
 
 import (
+	"bytes"
 	"fmt"
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"golang.org/x/image/font/gofont/goregular"
 	"image/color"
+	"sync"
 	"time"
 
 	"github.com/erparts/go-avebi"
@@ -10,6 +14,10 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
+
+var captionFont = sync.OnceValues(func() (*text.GoTextFaceSource, error) {
+	return text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+})
 
 func (g *Game) Draw(screen *ebiten.Image) {
 	g.mutex.Lock()
@@ -22,6 +30,19 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	layout := newControlLayout(screen.Bounds().Dx(), screen.Bounds().Dy(), g.filePicker != nil)
 	g.drawDiagnostics(screen, layout.width)
 	g.drawControls(screen, layout)
+	if g.player != nil {
+		clear(g.subtitleBuffer)
+		cues, err := g.player.AppendSubtitles(g.subtitleBuffer[:0])
+		g.subtitleBuffer = cues
+		g.recordErrorLocked(err)
+		font, fontErr := captionFont()
+		g.recordErrorLocked(fontErr)
+		if err == nil && fontErr == nil {
+			view := screen.SubImage(layout.subtitleBounds()).(*ebiten.Image)
+			g.recordErrorLocked(avebi.DrawSubtitles(view, cues, &text.GoTextFace{Source: font, Size: 20}))
+		}
+		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("A: audio %d   C: subtitles %d", g.player.SelectedAudioTrack(), g.player.SelectedSubtitleTrack()), 8, 24)
+	}
 	if g.lastError != nil {
 		ebitenutil.DebugPrintAt(screen, g.lastError.Error(), controlMargin, 28)
 	}
@@ -48,6 +69,10 @@ func readControlInput(layout controlLayout) controlInput {
 		return controlInput{action: actionStop}
 	case inpututil.IsKeyJustPressed(ebiten.KeyL):
 		return controlInput{action: actionToggleLoop}
+	case inpututil.IsKeyJustPressed(ebiten.KeyA):
+		return controlInput{action: actionNextAudio}
+	case inpututil.IsKeyJustPressed(ebiten.KeyC):
+		return controlInput{action: actionNextSubtitle}
 	case inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft):
 		return controlInput{action: actionSeekRelative, seekDelta: -time.Second}
 	case inpututil.IsKeyJustPressed(ebiten.KeyArrowRight):
