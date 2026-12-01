@@ -317,9 +317,6 @@ func TestTrackSwitchAudioOutputFailureStopsPlayback(t *testing.T) {
 }
 
 func TestDefaultAudioIsRestoredAfterExplicitSelection(t *testing.T) {
-	if os.Getenv("AVEBI_TEST_AUDIO") != "1" {
-		t.Skip("requires an audio output")
-	}
 	path := filepath.Join(t.TempDir(), "default-second.mp4")
 	if err := testmedia.Multitrack(context.Background(), path, testmedia.Options{Width: 160, Height: 90, Preset: "ultrafast", DefaultAudio: 2, AudioFirst: true}); err != nil {
 		t.Fatal(err)
@@ -331,6 +328,11 @@ func TestDefaultAudioIsRestoredAfterExplicitSelection(t *testing.T) {
 		p, err := NewPlayerWithOptions(path, &PlayerOptions{AudioTrack: initial})
 		if err != nil {
 			t.Fatal(err)
+		}
+		// Selection is paused: exercise the native catalog/default lookup on
+		// every platform without requiring a physical audio endpoint.
+		p.controller.(*ffiLocalController).newAudioPlayer = func(io.Reader) (ffiAudioPlayer, error) {
+			return &fakeFFmpegAudioPlayer{}, nil
 		}
 		if p.AudioTracks()[0].StreamIndex != 0 {
 			t.Fatal("fixture did not separate native indices from selectors")
@@ -442,10 +444,14 @@ func skipLockedSourceMutation(t *testing.T, err error) {
 }
 
 func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
-	for _, change := range []string{"replaced", "modified", "removed", "directory"} {
+	media, err := os.ReadFile(multitrackFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{"unchanged", "replaced", "modified", "removed", "directory"} {
 		t.Run(change, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "source.mp4")
-			if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+			if err := os.WriteFile(path, media, 0600); err != nil {
 				t.Fatal(err)
 			}
 			originalFile, original, err := openDefaultAudioSource(path)
@@ -461,12 +467,13 @@ func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
 			p := &Player{controller: c, defaultAudioSource: path, defaultAudioSourceInfo: original,
 				trackInfo: backendMediaInfo{DefaultAudioIndex: -1, AudioTracks: []AudioTrack{{StreamIndex: 1}}}}
 			switch change {
+			case "unchanged":
 			case "replaced":
 				// The old file still exists, guaranteeing a distinct identity.
 				if err := os.Rename(path, path+".old"); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+				if err := os.WriteFile(path, media, 0600); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Chtimes(path, original.ModTime(), original.ModTime()); err != nil {
@@ -486,8 +493,29 @@ func TestDefaultAudioSourceGuardWithoutNativeFileLock(t *testing.T) {
 					}
 				}
 			}
-			if err := p.SelectAudioTrack(0); err == nil {
+			index, err := p.defaultAudioStream()
+			if change == "unchanged" {
+				if err != nil || index != 1 {
+					t.Fatalf("unchanged valid media: index=%d err=%v", index, err)
+				}
+				return
+			}
+			if err == nil {
 				t.Fatal("changed source accepted")
+			}
+			switch change {
+			case "replaced", "modified":
+				if !strings.Contains(err.Error(), "source changed before default audio probe") {
+					t.Fatalf("expected source identity rejection, got %v", err)
+				}
+			case "removed":
+				if !os.IsNotExist(err) {
+					t.Fatalf("expected missing source, got %v", err)
+				}
+			case "directory":
+				if !strings.Contains(err.Error(), "requires a regular local file") {
+					t.Fatalf("expected nonregular source rejection, got %v", err)
+				}
 			}
 			if c.state != Paused || c.staticPosition != time.Second || c.info.AudioIndex != -1 || p.trackInfo.DefaultAudioIndex != -1 {
 				t.Fatal("failed guard changed playback/default selection")

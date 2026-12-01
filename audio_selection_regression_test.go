@@ -483,3 +483,88 @@ func TestControllerPreservesContinuousDecodedPCM(t *testing.T) {
 		})
 	}
 }
+
+func TestFragmentedAudioAfterSilenceKeepsItsTimeline(t *testing.T) {
+	original := shortAudioFixture(t)
+	for _, interleave := range []string{"0", "1"} {
+		t.Run("interleave-"+interleave, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "fragmented.mp4")
+			cmd := exec.Command("ffmpeg", "-v", "error", "-y", "-i", original,
+				"-t", "2", "-map", "0:v", "-map", "0:a:0", "-vf", "fps=120",
+				"-c:v", "libx264", "-preset", "ultrafast", "-g", "120", "-c:a", "copy",
+				"-movflags", "empty_moov+frag_keyframe+default_base_moof", "-frag_interleave", interleave, path)
+			cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("fragmented fixture: %v\n%s", err, out)
+			}
+			reference, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: 48000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reference.Close()
+			var want []byte
+			var pool backendVideoBufferPool
+			var firstPTS time.Duration
+			for {
+				frame, err := reference.ReadFrame(context.Background(), &pool)
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if frame.Kind == backendFrameAudio {
+					if len(want) == 0 {
+						firstPTS = frame.PTS
+					}
+					want = append(want, frame.Audio.PCM...)
+				}
+				recycleBackendFrame(&pool, &frame)
+			}
+			decoder, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: 48000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := newFFmpegLocalController(decoder)
+			defer c.Close()
+			var source io.Reader
+			output := &fakeFFmpegAudioPlayer{}
+			c.newAudioPlayer = func(r io.Reader) (ffiAudioPlayer, error) { source = r; return output, nil }
+			if err := c.Play(); err != nil {
+				t.Fatal(err)
+			}
+			var total, compared int
+			for total < 48000*4*2 {
+				block := make([]byte, 480*4) // Drive the device clock in 10 ms steps.
+				n, err := source.Read(block)
+				if err != nil && !errors.Is(err, io.EOF) {
+					t.Fatal(err)
+				}
+				for offset := 0; offset < n; offset += 4 {
+					if bytes.Equal(block[offset:offset+4], []byte{0, 0, 0, 0}) {
+						continue // Bounded silence is permitted while demuxing grouped video.
+					}
+					index := total + offset - int(audioFramesForDuration(firstPTS+time.Second/48000/2, 48000))*4
+					if index < 0 || index+4 > len(want) || !bytes.Equal(block[offset:offset+4], want[index:index+4]) {
+						t.Fatalf("PCM is off its timeline at output sample %d (reference offset %d)", (total+offset)/4, index/4)
+					}
+					compared++
+				}
+				total += n
+				output.position = time.Duration(total/4) * time.Second / 48000
+				if _, _, frameErr := c.CurrentVideoFrame(); frameErr != nil {
+					t.Fatal(frameErr)
+				}
+				if len(c.videoQueue) > maxAudioReadAheadFrames {
+					t.Fatal("unbounded video queue")
+				}
+				if errors.Is(err, io.EOF) {
+					break
+				}
+			}
+			if compared < 4800 {
+				t.Fatalf("audio failed to resume after silence: %d nonzero samples", compared)
+			}
+		})
+	}
+}

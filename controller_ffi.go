@@ -733,7 +733,11 @@ func (c *ffiLocalController) noLockQueueAudio(frame backendFrame) {
 			skip := int(min(queuedEnd-start, int64(len(pcm)/4))) * 4
 			pcm = pcm[skip:]
 		}
-		c.audioNeedsAlignment = false
+		// Entire blocks may still precede silence already emitted to keep the
+		// video clock moving. Keep aligning until some current PCM survives.
+		if len(pcm) > 0 {
+			c.audioNeedsAlignment = false
+		}
 	}
 	c.audioQueue = append(c.audioQueue, pcm...)
 }
