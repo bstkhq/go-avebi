@@ -19,6 +19,14 @@ import (
 
 func multitrackFixture(t *testing.T) string {
 	t.Helper()
+	// CI builds decoder-only FFmpeg libraries. Generate the fixture before
+	// selecting that runtime so the system encoder keeps its own libraries.
+	if path := os.Getenv("AVEBI_MULTITRACK_MEDIA"); path != "" {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg executable required for generated multitrack fixture")
 	}
@@ -33,7 +41,7 @@ func multitrackFixture(t *testing.T) string {
 	}
 	for i, value := range []string{"Hola, equipo!", "Hello, team!", "Bon dia, món!"} {
 		path := filepath.Join(dir, fmt.Sprintf("%d.srt", i))
-		if err := os.WriteFile(path, []byte("1\n00:00:00,250 --> 00:00:01,500\n"+value+"\nSegona línia\n\n2\n00:00:02,000 --> 00:00:02,750\nFinal\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte("1\n00:00:00,250 --> 00:00:01,500\n"+value+"\n"+[]string{"Segunda línea", "Second line", "Segona línia"}[i]+"\n\n2\n00:00:02,000 --> 00:00:02,750\nFinal\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		args = append(args, "-i", path)
@@ -152,7 +160,7 @@ func TestEmbeddedSubtitlesUsePlaybackClockAndPreserveSelectionOnError(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(cues) != 1 || cues[0].Text != want+"\nSegona línia" {
+		if len(cues) != 1 || cues[0].Text != want+"\n"+[]string{"Segunda línea", "Second line", "Segona línia"}[i] {
 			t.Fatalf("track %d cues: %+v", 4+i, cues)
 		}
 		if err := p.SelectSubtitleTrack(context.Background(), 0); err == nil {

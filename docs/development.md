@@ -139,3 +139,8 @@ Android and iOS cross-compilation use the same scripts as CI:
 
 They require the pinned Android NDK or the corresponding Xcode SDK. Desktop and
 Android builds of the player live together at `examples/mediaplayer`.
+
+CI generates the multilingual fixture before selecting the decoder-only FFmpeg
+shared libraries, then passes it through `AVEBI_MULTITRACK_MEDIA`. This keeps
+the system FFmpeg encoder on its matching system libraries. Local tests generate
+the same fixture when that environment variable is unset.

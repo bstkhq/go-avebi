@@ -43,6 +43,7 @@ jobs:
       ALSA_CONFIG_PATH: ${{ github.workspace }}/.github/alsa-pulse.conf
       AVEBI_EXPECT_FFMPEG_MAJOR: ${{ matrix.ffmpeg }}
       AVEBI_TEST_AUDIO: "1"
+      AVEBI_MULTITRACK_MEDIA: ${{ github.workspace }}/.ci-cache/media/multitrack.mp4
       AVEBI_TEST_MEDIA: ${{ github.workspace }}/.ci-cache/media/av-smoke.mp4
 
     steps:
@@ -84,6 +85,9 @@ jobs:
             -f lavfi -i sine=frequency=440:sample_rate=48000 \
             -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac \
             .ci-cache/media/av-smoke.mp4
+
+      - name: Generate multilingual fixture before selecting decoder-only libraries
+        run: python3 scripts/create-multitrack-fixture.py .ci-cache/media/multitrack.mp4
 
       - name: Restore FFmpeg shared libraries
         id: ffmpeg-cache
@@ -147,7 +151,7 @@ jobs:
         run: go vet ./...
 
       - name: Run real-media integration suite
-        run: xvfb-run -a -s "-screen 0 1280x720x24" go test -count=1 ./...
+        run: xvfb-run -a -s "-screen 0 1280x720x24" go test -race -count=1 ./...
 
       - name: Run go-ebiten-mcp control and torture test
         env:
@@ -159,9 +163,6 @@ jobs:
           go test -count=1
           -run '^TestFFmpegMCPIntegrationAndTorture$' -v
           ./examples/mediaplayer/desktop
-
-      - name: Generate multilingual fixture
-        run: python3 scripts/create-multitrack-fixture.py .ci-cache/media/multitrack.mp4
 
       - name: Run multilingual playback and subtitle integration
         env:
