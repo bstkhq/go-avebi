@@ -41,7 +41,8 @@ func (ffiBackend) Open(ctx context.Context, source string, opts backendOpenOptio
 }
 
 type ffiDecoder struct {
-	mutex sync.Mutex
+	mutex  sync.Mutex
+	worker *ffiNativeWorker
 
 	decoder *ffmpeg.Decoder
 	info    backendMediaInfo
@@ -68,6 +69,19 @@ type ffiDecoder struct {
 }
 
 func openFFmpegDecoder(ctx context.Context, source string, opts backendOpenOptions) (*ffiDecoder, error) {
+	worker := ffmpegNativeWorkers.acquire()
+	var decoder *ffiDecoder
+	var err error
+	worker.run(func() { decoder, err = openFFmpegDecoderOnWorker(ctx, source, opts) })
+	if err != nil {
+		worker.release()
+		return nil, err
+	}
+	decoder.worker = worker
+	return decoder, nil
+}
+
+func openFFmpegDecoderOnWorker(ctx context.Context, source string, opts backendOpenOptions) (*ffiDecoder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -196,7 +210,13 @@ func (d *ffiDecoder) ReadFrame(ctx context.Context, videoBuffers *backendVideoBu
 	if d.closed {
 		return backendFrame{}, errors.New("avebi: FFmpeg decoder is closed")
 	}
+	var frame backendFrame
+	var err error
+	d.worker.run(func() { frame, err = d.readFrameOnWorker(ctx, videoBuffers) })
+	return frame, err
+}
 
+func (d *ffiDecoder) readFrameOnWorker(ctx context.Context, videoBuffers *backendVideoBufferPool) (backendFrame, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return backendFrame{}, err
@@ -574,6 +594,12 @@ func (d *ffiDecoder) Seek(position time.Duration) error {
 	if d.closed {
 		return errors.New("avebi: FFmpeg decoder is closed")
 	}
+	var err error
+	d.worker.run(func() { err = d.seekOnWorker(position) })
+	return err
+}
+
+func (d *ffiDecoder) seekOnWorker(position time.Duration) error {
 	position = max(position, 0)
 	if d.info.Duration > 0 {
 		position = min(position, d.info.Duration)
@@ -606,7 +632,14 @@ func (d *ffiDecoder) Close() error {
 		return nil
 	}
 	d.closed = true
+	var err error
+	d.worker.run(func() { err = d.closeOnWorker() })
+	d.worker.release()
+	d.worker = nil
+	return err
+}
 
+func (d *ffiDecoder) closeOnWorker() error {
 	var errs []error
 	if d.resampler != nil {
 		errs = append(errs, d.resampler.Close())

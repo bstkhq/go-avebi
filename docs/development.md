@@ -91,6 +91,17 @@ Go heap. A 64-thread workstation is not equivalent to a four-core deployment.
 Use a declared CPU budget for repeatable deployment qualification; do not raise
 memory thresholds or trim the native allocator inside the acceptance test.
 
+Avebi runs each FFmpeg decoder on a dedicated OS thread, including opening,
+reading, seeking, track selection and cleanup. Embedded subtitle scans use a
+separate worker so they do not hold up the active decoder. At most two idle
+workers are retained between opens; additional active players get independent
+workers, which exit when released if the idle pool is full. Closing a player
+still frees its codecs, frames, scaler and resampler. The idle workers retain
+only their goroutines and threads, not an open player or media file. This keeps
+repeated native allocations on reusable threads instead of spreading them
+across allocator arenas as Go goroutines migrate. It does not change CPU
+affinity, `GOMAXPROCS`, FFmpeg codec threading or process allocator settings.
+
 ```sh
 AVEBI_MCP_TEST_MEDIA=/path/to/video-with-audio.mp4 \
 AVEBI_MCP_TORTURE_CYCLES=500 \
