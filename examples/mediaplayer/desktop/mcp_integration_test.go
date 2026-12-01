@@ -113,17 +113,17 @@ func TestFFmpegMCPMultitrack(t *testing.T) {
 	for i, language := range []string{"spa", "eng", "cat"} {
 		seekMCPPlayer(t, driver, 750*time.Millisecond)
 		before := mcpSnapshot(t, driver)
-		for n := 0; n < 4 && mcpSnapshot(t, driver).AudioTrack != initial.AudioTracks[i].Index; n++ {
+		for n := 0; n < 4 && mcpSnapshot(t, driver).AudioTrack != i+1; n++ {
 			driver.Tap(ebiten.KeyA)
 		}
-		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != initial.SubtitleTracks[i].Index; n++ {
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != i+1; n++ {
 			driver.Tap(ebiten.KeyC)
 		}
 		snapshot := mcpSnapshot(t, driver)
 		if snapshot.State != avebi.Paused || snapshot.Position < before.Position || snapshot.Position > before.Position+time.Millisecond {
 			t.Fatalf("paused language switch moved clock: before %+v after %+v", before, snapshot)
 		}
-		if snapshot.AudioTrack != initial.AudioTracks[i].Index || snapshot.SubtitleTrack != initial.SubtitleTracks[i].Index || snapshot.SubtitleTracks[i].Language != language || len(snapshot.Subtitles) == 0 {
+		if snapshot.AudioTrack != i+1 || snapshot.SubtitleTrack != i+1 || snapshot.SubtitleTracks[i].Language != language || len(snapshot.Subtitles) == 0 {
 			t.Fatalf("subtitle selection: %+v", snapshot)
 		}
 		capture := driver.Screenshot()
@@ -142,7 +142,7 @@ func TestFFmpegMCPMultitrack(t *testing.T) {
 		if bytes.Equal(pixels, subtitlePixels(driver.Screenshot(), snapshot.SubtitleBounds)) {
 			t.Fatal("caption region is identical with subtitles disabled")
 		}
-		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != initial.SubtitleTracks[i].Index; n++ {
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != i+1; n++ {
 			driver.Tap(ebiten.KeyC)
 		}
 		if dir := os.Getenv("AVEBI_MCP_CAPTURE_DIR"); dir != "" {

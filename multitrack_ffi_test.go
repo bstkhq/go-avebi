@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
+	"github.com/erparts/go-avebi/internal/testmedia"
 	"io"
 	"math"
 	"os"
@@ -30,33 +30,9 @@ func multitrackFixture(t *testing.T) string {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg executable required for generated multitrack fixture")
 	}
-	dir := t.TempDir()
-	args := []string{"-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=15:d=3"}
-	for i, hz := range []int{440, 880, 1320} {
-		rate := 48000
-		if i == 0 {
-			rate = 44100
-		}
-		args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=%d:duration=3", hz, rate))
-	}
-	for i, value := range []string{"Hola, equipo!", "Hello, team!", "Bon dia, món!"} {
-		path := filepath.Join(dir, fmt.Sprintf("%d.srt", i))
-		if err := os.WriteFile(path, []byte("1\n00:00:00,250 --> 00:00:01,500\n"+value+"\n"+[]string{"Segunda línea", "Second line", "Segona línia"}[i]+"\n\n2\n00:00:02,000 --> 00:00:02,750\nFinal\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		args = append(args, "-i", path)
-	}
-	for i := 0; i < 7; i++ {
-		args = append(args, "-map", fmt.Sprint(i))
-	}
-	args = append(args, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "15", "-c:a", "aac", "-c:s", "mov_text")
-	for i, language := range []string{"spa", "eng", "cat"} {
-		args = append(args, fmt.Sprintf("-metadata:s:a:%d", i), "language="+language, fmt.Sprintf("-metadata:s:s:%d", i), "language="+language)
-	}
-	path := filepath.Join(dir, "multitrack.mp4")
-	args = append(args, path)
-	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
-		t.Fatalf("fixture: %v\n%s", err, out)
+	path := filepath.Join(t.TempDir(), "multitrack.mp4")
+	if err := testmedia.Multitrack(context.Background(), path, testmedia.Options{Width: 160, Height: 90, Preset: "ultrafast"}); err != nil {
+		t.Fatal(err)
 	}
 	return path
 }
@@ -144,13 +120,13 @@ func TestEmbeddedSubtitlesUsePlaybackClockAndPreserveSelectionOnError(t *testing
 	defer p.Close()
 	audioTracks := p.AudioTracks()
 	subtitleTracks := p.SubtitleTracks()
-	audioTracks[0].Index, audioTracks[0].Language = 99, "modified"
-	subtitleTracks[0].Index, subtitleTracks[0].Supported = 0, false
-	if p.AudioTracks()[0].Index != 1 || p.AudioTracks()[0].Language != "spa" || p.SubtitleTracks()[0].Index != 4 || !p.SubtitleTracks()[0].Supported {
+	audioTracks[0].StreamIndex, audioTracks[0].Language = 99, "modified"
+	subtitleTracks[0].StreamIndex, subtitleTracks[0].Supported = 0, false
+	if p.AudioTracks()[0].StreamIndex != 1 || p.AudioTracks()[0].Language != "spa" || p.SubtitleTracks()[0].StreamIndex != 4 || !p.SubtitleTracks()[0].Supported {
 		t.Fatal("catalog shares mutable descriptions")
 	}
 	for i, want := range []string{"Hola, equipo!", "Hello, team!", "Bon dia, món!"} {
-		if err := p.SelectSubtitleTrack(context.Background(), 4+i); err != nil {
+		if err := p.SelectSubtitleTrack(context.Background(), 1+i); err != nil {
 			t.Fatal(err)
 		}
 		if err := p.Seek(time.Second); err != nil {
@@ -171,7 +147,7 @@ func TestEmbeddedSubtitlesUsePlaybackClockAndPreserveSelectionOnError(t *testing
 		if err := p.SelectSubtitleTrack(ctx, 4); !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancel: %v", err)
 		}
-		if p.SelectedSubtitleTrack() != 4+i {
+		if p.SelectedSubtitleTrack() != 1+i {
 			t.Fatal("failed selection changed track")
 		}
 	}
@@ -210,27 +186,33 @@ func TestEmbeddedSubtitlesUsePlaybackClockAndPreserveSelectionOnError(t *testing
 
 func TestInitialAudioSelection(t *testing.T) {
 	path := multitrackFixture(t)
-	for _, index := range []int{2, -1, 0, 4, 99} {
-		d, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{AudioTrack: &index, OutputSampleRate: 48000})
-		if index == 2 || index == -1 {
+	for _, index := range []int{0, 1, 2, 3, -1, -2, 4, 99} {
+		d, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{AudioTrack: index, OutputSampleRate: 48000})
+		if index >= -1 && index <= 3 {
 			if err != nil {
 				t.Fatal(err)
 			}
 			info := d.Info()
 			_ = d.Close()
-			if info.AudioIndex != index || (info.Audio == nil) != (index == -1) || len(info.AudioTracks) != 3 {
-				t.Fatalf("initial selection %d: %+v", index, info)
+			want := index
+			if want == 0 {
+				want = info.DefaultAudioIndex
+			}
+			if info.AudioIndex != want || (info.Audio == nil) != (index == -1) || len(info.AudioTracks) != 3 {
+				t.Fatalf("selection %d: %+v", index, info)
 			}
 		} else if err == nil {
 			_ = d.Close()
-			t.Fatalf("opened invalid audio index %d", index)
+			t.Fatalf("accepted %d", index)
 		}
 	}
-	index := -1
-	p, err := NewPlayerWithOptions(path, &PlayerOptions{DisableAudio: true, AudioTrack: &index})
-	if err == nil {
-		_ = p.Close()
-		t.Fatal("conflicting initial audio options accepted")
+	p, err := NewPlayerWithOptions(path, &PlayerOptions{DisableAudio: true, AudioTrack: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.SelectedAudioTrack() != -1 {
+		t.Fatal("deprecated DisableAudio did not take precedence")
 	}
 }
 
@@ -258,7 +240,7 @@ func (d *selectableFakeDecoder) SelectAudioTrack(index int, position time.Durati
 
 func TestTrackSwitchPreservesStateAndDiscardsOldAudio(t *testing.T) {
 	for _, state := range []PlaybackState{Paused, Playing} {
-		d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{Duration: 3 * time.Second, AudioIndex: 1, Audio: &backendAudioInfo{SampleRate: 44100, Channels: 1}, AudioTracks: []AudioTrack{{Index: 1}, {Index: 2}}}}}
+		d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{Duration: 3 * time.Second, AudioIndex: 1, Audio: &backendAudioInfo{SampleRate: 44100, Channels: 1}, AudioTracks: []AudioTrack{{StreamIndex: 1}, {StreamIndex: 2}}}}}
 		c := newFFmpegLocalController(d)
 		old := &fakeFFmpegAudioPlayer{position: time.Second, playing: state == Playing}
 		c.audioPlayer = old
@@ -306,7 +288,7 @@ func TestTrackSwitchPreservesStateAndDiscardsOldAudio(t *testing.T) {
 }
 
 func TestTrackSwitchFailureStopsIndeterminatePlayback(t *testing.T) {
-	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{Index: 1}}}}, selectionError: errors.New("seek failed")}
+	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{StreamIndex: 1}}}}, selectionError: errors.New("seek failed")}
 	c := newFFmpegLocalController(d)
 	c.state = Playing
 	if _, err := c.selectAudioTrack(1, 48000); err == nil {
@@ -318,7 +300,7 @@ func TestTrackSwitchFailureStopsIndeterminatePlayback(t *testing.T) {
 }
 
 func TestTrackSwitchAudioOutputFailureStopsPlayback(t *testing.T) {
-	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{Index: 1}}}}}
+	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{StreamIndex: 1}}}}}
 	c := newFFmpegLocalController(d)
 	c.state = Playing
 	want := errors.New("audio output unavailable")
@@ -330,4 +312,45 @@ func TestTrackSwitchAudioOutputFailureStopsPlayback(t *testing.T) {
 		t.Fatal("output failure left playback running or hid the failure")
 	}
 	_ = c.Close()
+}
+
+func TestDefaultAudioIsRestoredAfterExplicitSelection(t *testing.T) {
+	if os.Getenv("AVEBI_TEST_AUDIO") != "1" {
+		t.Skip("requires an audio output")
+	}
+	path := filepath.Join(t.TempDir(), "default-second.mp4")
+	if err := testmedia.Multitrack(context.Background(), path, testmedia.Options{Width: 160, Height: 90, Preset: "ultrafast", DefaultAudio: 2, AudioFirst: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateAudioContextForMedia(path); err != nil && !errors.Is(err, ErrNonNilAudioContext) {
+		t.Fatal(err)
+	}
+	for _, initial := range []int{0, 1, -1} {
+		p, err := NewPlayerWithOptions(path, &PlayerOptions{AudioTrack: initial})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.AudioTracks()[0].StreamIndex != 0 {
+			t.Fatal("fixture did not separate native indices from selectors")
+		}
+		if initial == 0 && p.SelectedAudioTrack() != 2 {
+			t.Fatalf("native default is not the first: got %d", p.SelectedAudioTrack())
+		}
+		if initial == -1 && p.SelectedAudioTrack() != -1 {
+			t.Fatal("audio not disabled")
+		}
+		for _, next := range []int{1, 3, 0, -1, 0} {
+			if err := p.SelectAudioTrack(next); err != nil {
+				t.Fatal(err)
+			}
+			want := next
+			if want == 0 {
+				want = 2
+			}
+			if p.SelectedAudioTrack() != want {
+				t.Fatalf("select %d returned %d", next, p.SelectedAudioTrack())
+			}
+		}
+		_ = p.Close()
+	}
 }

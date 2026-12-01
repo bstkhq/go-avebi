@@ -81,13 +81,6 @@ func openFFmpegDecoder(ctx context.Context, source string, opts backendOpenOptio
 	if err != nil {
 		return nil, err
 	}
-	if opts.AudioTrack != nil {
-		if err := decoder.SelectAudioStreamContext(ctx, *opts.AudioTrack, 0); err != nil {
-			_ = decoder.Close()
-			return nil, err
-		}
-	}
-
 	info := mediaInfoFromFFmpeg(decoder)
 	audioTracks, subtitleTracks, err := tracksFromFFmpeg(decoder)
 	if err != nil {
@@ -95,6 +88,22 @@ func openFFmpegDecoder(ctx context.Context, source string, opts backendOpenOptio
 		return nil, err
 	}
 	info.AudioTracks, info.SubtitleTracks = audioTracks, subtitleTracks
+	info.DefaultAudioIndex = info.AudioIndex
+	if opts.AudioTrack < -1 || opts.AudioTrack > len(audioTracks) {
+		_ = decoder.Close()
+		return nil, fmt.Errorf("avebi: invalid audio track %d", opts.AudioTrack)
+	}
+	if opts.AudioTrack > 0 {
+		index := audioTracks[opts.AudioTrack-1].StreamIndex
+		if index != info.AudioIndex {
+			if err := decoder.SelectAudioStreamContext(ctx, index, 0); err != nil {
+				_ = decoder.Close()
+				return nil, err
+			}
+			selected := mediaInfoFromFFmpeg(decoder)
+			info.Audio, info.AudioIndex = selected.Audio, selected.AudioIndex
+		}
+	}
 	if info.Video == nil || info.Video.Width <= 0 || info.Video.Height <= 0 {
 		_ = decoder.Close()
 		return nil, ErrNoVideo
@@ -121,7 +130,7 @@ func ffmpegDecoderOptions(opts backendOpenOptions) *ffmpeg.DecoderOptions {
 	decoderOpts := &ffmpeg.DecoderOptions{
 		Hardware: &ffmpeg.HWDecoderConfig{DeviceManager: sharedFFmpegHWDevices},
 	}
-	if opts.DisableAudio {
+	if opts.AudioTrack == -1 {
 		decoderOpts.Streams = []ffmpeg.MediaType{ffmpeg.MediaTypeVideo}
 	}
 	if opts.ProbeSize > 0 {

@@ -9,7 +9,8 @@ when changing language. It does not keep a video copy for each language.
 
 Create the Ebitengine audio context once, before opening players. All audio
 tracks are resampled to its rate unless `RejectSampleRateMismatch` is enabled.
-Use the absolute `Index` returned in the catalog, not the slice position.
+Track selectors use 1-based catalog positions. `StreamIndex` is container metadata,
+not a selector. Audio `0` restores FFmpeg's default; `-1` disables either kind.
 Language tags are container metadata, usually ISO 639-2 (`spa`, `eng`, `cat`);
 avebi does not guess missing metadata or automatically pair tracks.
 
@@ -20,17 +21,17 @@ if err != nil {
     return err
 }
 // Close the player when its owning game/screen is finished with it.
-for _, track := range player.AudioTracks() {
+for i, track := range player.AudioTracks() {
     if track.Language == "eng" {
-        if err := player.SelectAudioTrack(track.Index); err != nil {
+        if err := player.SelectAudioTrack(i+1); err != nil {
             return err
         }
         break
     }
 }
-for _, track := range player.SubtitleTracks() {
+for i, track := range player.SubtitleTracks() {
     if track.Language == "eng" && track.Supported {
-        if err := player.SelectSubtitleTrack(ctx, track.Index); err != nil {
+        if err := player.SelectSubtitleTrack(ctx, i+1); err != nil {
             return err
         }
         break
@@ -43,10 +44,22 @@ Here `audio` is `github.com/hajimehoshi/ebiten/v2/audio` and `ctx` is a
 `context.Context` for loading the subtitles. Catalogs contain independent Go
 values, with no native codec pointers exposed to callers.
 
-For initial audio selection, pass `PlayerOptions{AudioTrack: &index}` to
-`NewPlayerWithOptions`. Nil preserves FFmpeg's default selection; `-1` disables
-audio and requires no audio context until it is enabled. `AudioTrack` and
-`DisableAudio` are mutually exclusive. Subtitles start disabled.
+For initial audio selection, pass `PlayerOptions{AudioTrack: n}` to
+`NewPlayerWithOptions`: zero selects FFmpeg's preferred stream, positive n
+selects `AudioTracks()[n-1]`, and -1 disables audio without opening an audio
+codec or seeking. The deprecated `DisableAudio: true` is equivalent to -1 and
+takes precedence. `SelectedAudioTrack()` returns 1..N or -1, never zero.
+
+The native default is captured before any explicit initial selection. If opened
+silently, the default is resolved lazily from a separate metadata-only demuxer
+on the first `SelectAudioTrack(0)`, then cached. It is not guessed from the first
+track or a default flag. This requires the local source to remain unchanged
+and reopenable. No second decoder/probe is opened for silent playback itself.
+Live-stream players continue to open video-only and cannot switch tracks.
+
+Subtitles start disabled. Select n > 0 for `SubtitleTracks()[n-1]`, or -1 to
+turn them off. Zero is intentionally invalid: no automatic subtitle selection
+is implied. `SelectedSubtitleTrack()` returns the same 1-based position.
 
 During playback, `SelectAudioTrack(index)` seeks to the current audio-master
 position, clears buffered old audio and video frames, and trims audio preroll.
@@ -85,9 +98,11 @@ Failure leaves the old subtitle selection intact. Use `-1` to disable subtitles.
 
 `SetSRT(reader)` loads an external UTF-8 SRT, with or without a BOM. It accepts
 CRLF, numbered or unnumbered cues, overlapping intervals and explicit line
-breaks. Invalid times/UTF-8 return an error rather than partial captions.
+breaks. Whitespace-separated SubRip position hints or converted WebVTT settings
+after the end timestamp are accepted and ignored. The start remains strict.
+Invalid times/UTF-8 return an error rather than partial captions.
 The reader remains the caller's responsibility. `SelectedSubtitleTrack()`
-returns `-2` for external SRT, `-1` for off, or an embedded stream index.
+returns `-2` for external SRT, `-1` for off, or a 1-based embedded track position.
 
 Both paths limit a timeline to 100,000 cues and 16 MiB of text; SRT input itself
 is limited to 16 MiB. Embedded timestamps must be nonnegative and have valid
@@ -102,13 +117,21 @@ External SRT markup is treated as literal text, not interpreted as HTML.
 playback position. Paused cues remain visible; stopped/ended players show none.
 Seek and looping use the same timeline; there is no independent subtitle timer.
 
-`DrawSubtitles(screen, nil)` draws Go Regular on a translucent black box in
-the bottom of the visible video rectangle, accounting for letterboxing.
-`SubtitleStyle` can specify bounds, font size and colors. Authored line breaks
-are preserved and long lines shrink to fit; there is no automatic reflow.
-The default renderer rejects more than 4,096 active characters. Use
-`CurrentSubtitles` with a custom renderer for other presentation requirements.
-Video frames returned by `CurrentFrame` remain unchanged.
+`avebi.DrawSubtitles(viewport, cues, face)` is a package function, independent of
+Player. Obtain `cues` from `CurrentSubtitles()` and pass a viewport covering the
+visible video (or a subimage for your own caption region). A nil face uses Go
+Regular at 5% of `min(height, width*9/16)`; long authored lines shrink to fit.
+A supplied Ebitengine `text.Face` keeps its own font and size, supports its own
+scripts and is never mutated. Oversized custom text is clipped to the viewport.
+Authored newlines remain intact; no automatic reflow is applied. A translucent
+black background provides contrast. The helper rejects more than 4,096 active
+characters. Video frames returned by `CurrentFrame` remain unchanged.
+
+```go
+cues, err := player.CurrentSubtitles()
+if err != nil { return err }
+return avebi.DrawSubtitles(viewport, cues, nil)
+```
 
 ## Package one video and three languages
 

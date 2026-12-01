@@ -45,12 +45,12 @@ func NewPlayer(videoFilename string) (*Player, error) {
 
 // PlayerOptions configures local media playback.
 type PlayerOptions struct {
-	// DisableAudio ignores the media's audio streams and does not require an
-	// Ebitengine audio context.
+	// DisableAudio is equivalent to AudioTrack: -1 and takes precedence when true.
+	// Deprecated: use AudioTrack: -1 instead.
 	DisableAudio bool
-	// AudioTrack selects an absolute container stream index on open. Nil uses
-	// FFmpeg's default, and -1 disables audio. It cannot be combined with DisableAudio.
-	AudioTrack *int
+	// AudioTrack selects an audio track: -1 disables audio, 0 uses FFmpeg's
+	// default, and n > 0 selects AudioTracks()[n-1].
+	AudioTrack int
 
 	// RejectSampleRateMismatch makes opening fail with ErrBadSampleRate when the
 	// media and Ebitengine audio context use different sample rates. By default,
@@ -69,10 +69,7 @@ func NewPlayerWithOptions(videoFilename string, options *PlayerOptions) (*Player
 	if options == nil {
 		options = &PlayerOptions{}
 	}
-	if options.DisableAudio && options.AudioTrack != nil {
-		return nil, errors.New("avebi: AudioTrack and DisableAudio cannot be combined")
-	}
-	return newFFmpegPlayer(videoFilename, options.DisableAudio, options, nil)
+	return newFFmpegPlayer(videoFilename, options, nil)
 }
 
 func NewStreamPlayer(videoFilename string) (*Player, error) {
@@ -122,15 +119,18 @@ func NewStreamPlayerWithOptions(videoFilename string, options *StreamOptions) (*
 	if options.ReadTimeout == 0 {
 		options.ReadTimeout = 200 * time.Millisecond
 	}
-	return newFFmpegPlayer(videoFilename, true, nil, options)
+	return newFFmpegPlayer(videoFilename, nil, options)
 }
 
-func newFFmpegPlayer(source string, ignoreAudio bool, playerOptions *PlayerOptions, streamOptions *StreamOptions) (*Player, error) {
+func newFFmpegPlayer(source string, playerOptions *PlayerOptions, streamOptions *StreamOptions) (*Player, error) {
 	backend := newMediaBackend()
-	opts := backendOpenOptions{DisableAudio: ignoreAudio}
+	opts := backendOpenOptions{}
 	if playerOptions != nil {
 		opts.UseYUVShader = playerOptions.UseYUVShader
 		opts.AudioTrack = playerOptions.AudioTrack
+		if playerOptions.DisableAudio {
+			opts.AudioTrack = -1
+		}
 	} else if streamOptions != nil {
 		opts.UseYUVShader = streamOptions.UseYUVShader
 	}
@@ -144,7 +144,7 @@ func newFFmpegPlayer(source string, ignoreAudio bool, playerOptions *PlayerOptio
 		opts.RTSPTransport = streamOptions.RTSPTransport
 		opts.ProbeSize = streamOptions.ProbeSize
 		opts.AnalyzeDuration = streamOptions.AnalyzeDuration
-		opts.DisableAudio = true
+		opts.AudioTrack = -1
 	}
 
 	var controller playbackController
@@ -162,11 +162,11 @@ func newFFmpegPlayer(source string, ignoreAudio bool, playerOptions *PlayerOptio
 			return nil, err
 		}
 		info = decoder.Info()
-		if info.Audio != nil && !ignoreAudio && audio.CurrentContext() == nil {
+		if info.Audio != nil && opts.AudioTrack != -1 && audio.CurrentContext() == nil {
 			_ = decoder.Close()
 			return nil, ErrNilAudioContext
 		}
-		if !ignoreAudio {
+		if opts.AudioTrack != -1 {
 			if err := checkSampleRateMismatch(info, opts.OutputSampleRate, playerOptions); err != nil {
 				_ = decoder.Close()
 				return nil, err

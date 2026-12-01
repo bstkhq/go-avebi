@@ -154,6 +154,7 @@ func (c *ffiLocalController) Play() error {
 		c.state = Playing
 		if c.audioClockFinished {
 			c.referenceTime = time.Now()
+			return nil
 		}
 		c.noLockPlayAudioPlayer()
 		return nil
@@ -335,7 +336,7 @@ func (c *ffiLocalController) noLockPosition(now time.Time) (time.Duration, error
 		}
 		position = c.referencePosition + now.Sub(c.referenceTime)
 	}
-	if c.hasAudio && c.audioEOF && c.state == Playing && c.audioPlayer != nil && !c.audioPlayer.IsPlaying() {
+	if c.hasAudio && c.audioEOF && c.state == Playing && c.audioPlayer != nil && (c.audioClockFinished || !c.audioPlayer.IsPlaying()) {
 		// An exhausted audio track is not necessarily the end of the video.
 		// Continue from the drained audio position using elapsed wall time.
 		if !c.audioClockFinished {

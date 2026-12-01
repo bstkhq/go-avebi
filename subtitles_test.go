@@ -74,3 +74,17 @@ func TestSRTBlankLinesDoNotAllocateLineTable(t *testing.T) {
 		t.Fatalf("1 MiB blank SRT allocated %d bytes", got)
 	}
 }
+
+func TestSRTEndSettingsDoNotRelaxStartTimestamp(t *testing.T) {
+	for _, suffix := range []string{" X1:100 X2:600 Y1:50 Y2:100", " align:center position:50%", "\tline:90%"} {
+		cues, err := ParseSRT(strings.NewReader("00:00:01,000 --> 00:00:02,000" + suffix + "\nVisible\n"))
+		if err != nil || len(cues) != 1 || cues[0].Start != time.Second || cues[0].End != 2*time.Second || cues[0].Text != "Visible" {
+			t.Fatalf("%q: %+v %v", suffix, cues, err)
+		}
+	}
+	for _, line := range []string{"00:00:01,000 X1:1 --> 00:00:02,000", "00:00:01,000 --> 00:00:02,000junk", "00:00:01,000 --> junk 00:00:02,000"} {
+		if _, err := ParseSRT(strings.NewReader(line + "\nText")); err == nil {
+			t.Fatalf("accepted %q", line)
+		}
+	}
+}

@@ -182,12 +182,14 @@ Connection and read deadlines can be configured with
 
 ## Audio languages and subtitles
 
-`AudioTracks` and `SubtitleTracks` expose container indices, language tags,
+`AudioTracks` and `SubtitleTracks` expose native stream indices, language tags,
 titles and codecs. `SelectAudioTrack` changes language at the current position
 while retaining the video decoder. `SelectSubtitleTrack` loads the selected
 embedded text track; `SetSRT` accepts an external UTF-8 SubRip reader.
 
-In `Draw`, call `player.DrawSubtitles(screen, nil)` after drawing the video,
+Select tracks by their 1-based catalog positions; audio 0 restores the native
+default and -1 disables either kind. In `Draw`, pass the cues returned by
+`player.CurrentSubtitles()` to `avebi.DrawSubtitles(viewport, cues, nil)`,
 or render `player.CurrentSubtitles()` using your own typography. Subtitles use
 the playback clock and follow pause, seek and loop. They are disabled initially.
 

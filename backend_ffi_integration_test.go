@@ -19,7 +19,7 @@ const expectedFFmpegMajorEnv = "AVEBI_EXPECT_FFMPEG_MAJOR"
 
 func TestFFmpegDecoderOptionsReuseHardwareDeviceManager(t *testing.T) {
 	first := ffmpegDecoderOptions(backendOpenOptions{})
-	second := ffmpegDecoderOptions(backendOpenOptions{DisableAudio: true})
+	second := ffmpegDecoderOptions(backendOpenOptions{AudioTrack: -1})
 	if first.Hardware == nil || first.Hardware.DeviceManager == nil {
 		t.Fatal("default decoder options do not configure a hardware device manager")
 	}

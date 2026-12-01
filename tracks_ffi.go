@@ -14,24 +14,24 @@ import (
 var ErrTrackSelectionUnavailable = errors.New("avebi: track selection requires a local seekable player")
 
 // AudioTrack describes a container stream, without exposing native resources.
-// Index is the absolute stream index, not its position in AudioTracks.
+// Select tracks by their 1-based position in AudioTracks, not StreamIndex.
 type AudioTrack struct {
-	Index      int
-	Language   string
-	Title      string
-	Codec      string
-	SampleRate int
-	Channels   int
+	StreamIndex int
+	Language    string
+	Title       string
+	Codec       string
+	SampleRate  int
+	Channels    int
 }
 
 // SubtitleTrack describes an embedded subtitle stream. Supported is true for
 // MP4 mov_text, SubRip and ASS/SSA text; bitmap subtitles are not rendered.
 type SubtitleTrack struct {
-	Index     int
-	Language  string
-	Title     string
-	Codec     string
-	Supported bool
+	StreamIndex int
+	Language    string
+	Title       string
+	Codec       string
+	Supported   bool
 }
 
 func tracksFromFFmpeg(d *ffmpeg.Decoder) ([]AudioTrack, []SubtitleTrack, error) {
@@ -66,7 +66,7 @@ func (p *Player) SubtitleTracks() []SubtitleTrack {
 	return append([]SubtitleTrack(nil), p.trackInfo.SubtitleTracks...)
 }
 
-// SelectedAudioTrack returns the absolute stream index, or -1 for no audio.
+// SelectedAudioTrack returns the 1-based catalog position, or -1 for no audio.
 func (p *Player) SelectedAudioTrack() int {
 	c, ok := p.controller.(*ffiLocalController)
 	if !ok {
@@ -74,11 +74,17 @@ func (p *Player) SelectedAudioTrack() int {
 	}
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	return c.info.AudioIndex
+	for i, track := range c.info.AudioTracks {
+		if track.StreamIndex == c.info.AudioIndex {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 // SelectAudioTrack switches at the current position, preserving pause/play,
-// volume, mute and looping. -1 disables audio. The video decoder is retained.
+// volume, mute and looping. -1 disables audio, 0 restores FFmpeg's default,
+// and n > 0 selects AudioTracks()[n-1]. The video decoder is retained.
 // Call Player methods on the Ebitengine thread, as with Seek and CurrentFrame.
 // Invalid indices and incompatible audio contexts leave playback unchanged.
 // A native seek failure stops playback because its position is indeterminate.
@@ -90,17 +96,30 @@ func (p *Player) SelectAudioTrack(index int) error {
 	if !ok {
 		return ErrTrackSelectionUnavailable
 	}
+	if index < -1 || index > len(p.trackInfo.AudioTracks) {
+		return fmt.Errorf("avebi: invalid audio track %d", index)
+	}
+	streamIndex := -1
+	if index == 0 {
+		var err error
+		streamIndex, err = p.defaultAudioStream()
+		if err != nil {
+			return err
+		}
+	} else if index > 0 {
+		streamIndex = p.trackInfo.AudioTracks[index-1].StreamIndex
+	}
 	rate := 0
-	if index != -1 {
+	if streamIndex >= 0 {
 		var track *AudioTrack
 		for i := range p.trackInfo.AudioTracks {
-			if p.trackInfo.AudioTracks[i].Index == index {
+			if p.trackInfo.AudioTracks[i].StreamIndex == streamIndex {
 				track = &p.trackInfo.AudioTracks[i]
 				break
 			}
 		}
 		if track == nil {
-			return fmt.Errorf("avebi: invalid audio track %d", index)
+			return fmt.Errorf("avebi: default audio stream %d is missing", streamIndex)
 		}
 		ctx := audio.CurrentContext()
 		if ctx == nil {
@@ -111,7 +130,7 @@ func (p *Player) SelectAudioTrack(index int) error {
 			return err
 		}
 	}
-	frame, err := c.selectAudioTrack(index, rate)
+	frame, err := c.selectAudioTrack(streamIndex, rate)
 	if err != nil {
 		return err
 	}
@@ -122,6 +141,23 @@ func (p *Player) SelectAudioTrack(index int) error {
 		p.currentPresOffset = frame.PTS
 	}
 	return nil
+}
+
+// Initially silent opens do not select or open an audio codec, or seek the
+// source. Resolve the default lazily only if a local caller later requests it.
+func (p *Player) defaultAudioStream() (int, error) {
+	if p.trackInfo.DefaultAudioIndex >= 0 || len(p.trackInfo.AudioTracks) == 0 {
+		return p.trackInfo.DefaultAudioIndex, nil
+	}
+	d, err := ffmpeg.NewDecoder(p.source, &ffmpeg.DecoderOptions{Streams: []ffmpeg.MediaType{ffmpeg.MediaTypeAudio}})
+	if err != nil {
+		return -1, err
+	}
+	defer d.Close()
+	if stream := d.AudioStream(); stream != nil {
+		p.trackInfo.DefaultAudioIndex = stream.Index
+	}
+	return p.trackInfo.DefaultAudioIndex, nil
 }
 
 type audioTrackSelector interface {
@@ -140,7 +176,7 @@ func (c *ffiLocalController) selectAudioTrack(index, sampleRate int) (*backendFr
 	}
 	valid := index == -1
 	for _, track := range c.info.AudioTracks {
-		valid = valid || track.Index == index
+		valid = valid || track.StreamIndex == index
 	}
 	if !valid {
 		return nil, fmt.Errorf("avebi: invalid audio track %d", index)

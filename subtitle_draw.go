@@ -5,7 +5,6 @@ package avebi
 import (
 	"bytes"
 	"fmt"
-	"image"
 	"image/color"
 	"math"
 	"strings"
@@ -18,28 +17,23 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-// SubtitleStyle controls optional subtitle presentation. Zero values use Go
-// Regular, white text over a translucent black box, and the bottom of the
-// visible video (not its letterbox). Bounds is in viewport pixels; FontSize is
-// in pixels and may shrink to fit authored lines. Use CurrentSubtitles for a
-// custom renderer. ASS positioning, fonts and effects are not retained.
-type SubtitleStyle struct {
-	Bounds     image.Rectangle
-	FontSize   float64
-	Color      color.Color
-	Background color.Color
-}
-
 var subtitleFont = sync.OnceValues(func() (*text.GoTextFaceSource, error) {
 	return text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
 })
 
-// DrawSubtitles overlays current cues without modifying CurrentFrame or the
-// media. Call after Draw. Text/ASS formatting is presented as plain text.
-func (p *Player) DrawSubtitles(viewport *ebiten.Image, style *SubtitleStyle) error {
-	cues, err := p.CurrentSubtitles()
-	if err != nil || len(cues) == 0 {
-		return err
+// DrawSubtitles draws plain-text cues at the bottom of viewport. Pass the
+// visible video subimage to exclude letterboxing, or a smaller subimage to place
+// captions in a specific area. It does not modify the source video or cues.
+// A nil face uses Go Regular at 5% of min(height, width*9/16), shrinking long
+// authored lines to fit. A supplied face keeps its font and size and is clipped
+// to the viewport if it does not fit; its coverage determines supported scripts.
+// DrawSubtitles never mutates the caller's face. ASS layout is not interpreted.
+func DrawSubtitles(viewport *ebiten.Image, cues []SubtitleCue, face text.Face) error {
+	if len(cues) == 0 {
+		return nil
+	}
+	if viewport == nil || viewport.Bounds().Empty() {
+		return fmt.Errorf("avebi: invalid subtitle viewport")
 	}
 	var parts []string
 	for _, cue := range cues {
@@ -47,52 +41,39 @@ func (p *Player) DrawSubtitles(viewport *ebiten.Image, style *SubtitleStyle) err
 	}
 	value := strings.Join(parts, "\n")
 	if utf8.RuneCountInString(value) > 4096 {
-		return fmt.Errorf("avebi: subtitle too long for default renderer; use CurrentSubtitles")
+		return fmt.Errorf("avebi: subtitle too long for default renderer; use a custom renderer")
 	}
-	font, err := subtitleFont()
-	if err != nil {
-		return err
+	bounds := viewport.Bounds()
+	w, h := float64(bounds.Dx()), float64(bounds.Dy())
+	padding := math.Min(8, math.Min(w, h)/10)
+	defaultFace := face == nil
+	if defaultFace {
+		font, err := subtitleFont()
+		if err != nil {
+			return err
+		}
+		face = &text.GoTextFace{Source: font, Size: 0.05 * math.Min(h, w*9/16)}
 	}
-	view := viewport.Bounds()
-	w, h := p.Resolution()
-	scale := math.Min(float64(view.Dx())/float64(w), float64(view.Dy())/float64(h))
-	videoW, videoH := int(float64(w)*scale), int(float64(h)*scale)
-	x, y := view.Min.X+(view.Dx()-videoW)/2, view.Min.Y+(view.Dy()-videoH)/2
-	bounds := image.Rect(x+videoW/20, y+videoH*80/100, x+videoW*19/20, y+videoH*97/100)
-	size := float64(videoH) * 28 / 1080
-	foreground := color.Color(color.White)
-	background := color.Color(color.NRGBA{A: 210})
-	if style != nil {
-		if style.Bounds != (image.Rectangle{}) {
-			bounds = style.Bounds.Intersect(view)
-		}
-		if style.FontSize != 0 {
-			size = style.FontSize
-		}
-		if style.Color != nil {
-			foreground = style.Color
-		}
-		if style.Background != nil {
-			background = style.Background
-		}
+	metrics := face.Metrics()
+	lineSpacing := (metrics.HAscent + metrics.HDescent) * 1.25
+	if lineSpacing <= 0 || math.IsNaN(lineSpacing) || math.IsInf(lineSpacing, 0) {
+		return fmt.Errorf("avebi: invalid subtitle font metrics")
 	}
-	if bounds.Empty() || size <= 0 || math.IsNaN(size) || math.IsInf(size, 0) {
-		return fmt.Errorf("avebi: invalid subtitle geometry")
+	width, height := text.Measure(value, face, lineSpacing)
+	if defaultFace {
+		fit := math.Min(1, math.Min((w-2*padding)/math.Max(width, 1), (h-2*padding)/math.Max(height, 1)))
+		face.(*text.GoTextFace).Size *= fit
+		lineSpacing *= fit
+		width, height = text.Measure(value, face, lineSpacing)
 	}
-	face := &text.GoTextFace{Source: font, Size: size}
-	width, height := text.Measure(value, face, size*1.25)
-	padding := math.Min(8, float64(min(bounds.Dx(), bounds.Dy()))/10)
-	fit := math.Min(1, math.Min((float64(bounds.Dx())-2*padding)/math.Max(width, 1), (float64(bounds.Dy())-2*padding)/math.Max(height, 1)))
-	face.Size *= fit
-	width, height = text.Measure(value, face, face.Size*1.25)
-	left := float64(bounds.Min.X) + (float64(bounds.Dx())-width)/2
+	left := float64(bounds.Min.X) + (w-width)/2
 	top := float64(bounds.Max.Y) - height - padding
-	vector.DrawFilledRect(viewport, float32(left-padding), float32(top-padding), float32(width+2*padding), float32(height+2*padding), background, false)
+	vector.DrawFilledRect(viewport, float32(left-padding), float32(top-padding), float32(width+2*padding), float32(height+2*padding), color.NRGBA{A: 210}, false)
 	options := &text.DrawOptions{}
-	options.GeoM.Translate(float64(bounds.Min.X+bounds.Dx()/2), top)
+	options.GeoM.Translate(float64(bounds.Min.X)+w/2, top)
 	options.PrimaryAlign = text.AlignCenter
-	options.LineSpacing = face.Size * 1.25
-	options.ColorScale.ScaleWithColor(foreground)
+	options.LineSpacing = lineSpacing
+	options.ColorScale.ScaleWithColor(color.White)
 	text.Draw(viewport, value, face, options)
 	return nil
 }

@@ -26,7 +26,7 @@ func (p *synchronousAudioPlayer) Play() {
 }
 
 func TestAudioSelectionAllowsSynchronousDeviceRead(t *testing.T) {
-	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{Index: 1}}}}}
+	d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: -1, AudioTracks: []AudioTrack{{StreamIndex: 1}}}}}
 	c := newFFmpegLocalController(d)
 	c.state = Playing
 	var output *synchronousAudioPlayer
@@ -49,7 +49,7 @@ func TestAudioSelectionAllowsSynchronousDeviceRead(t *testing.T) {
 
 func TestRetiredAudioReaderCannotConsumeNewTimeline(t *testing.T) {
 	for _, next := range []int{-1, 2} {
-		d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: 1, Audio: &backendAudioInfo{SampleRate: 48000}, AudioTracks: []AudioTrack{{Index: 1}, {Index: 2}}}}}
+		d := &selectableFakeDecoder{fakeMediaDecoder: fakeMediaDecoder{info: backendMediaInfo{AudioIndex: 1, Audio: &backendAudioInfo{SampleRate: 48000}, AudioTracks: []AudioTrack{{StreamIndex: 1}, {StreamIndex: 2}}}}}
 		c := newFFmpegLocalController(d)
 		var readers []io.Reader
 		c.newAudioPlayer = func(r io.Reader) (ffiAudioPlayer, error) {

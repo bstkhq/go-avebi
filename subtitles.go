@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -85,6 +86,7 @@ func parseSRTTimestamp(value string) (time.Duration, error) {
 
 // ParseSRT reads bounded UTF-8 SubRip text (at most 16 MiB / 100,000 cues).
 // Numbered or unnumbered cues, BOM, CRLF and overlapping intervals are accepted.
+// Whitespace-separated settings after the end timestamp are ignored.
 // Malformed timestamps and invalid intervals return errors, never partial cues.
 func ParseSRT(reader io.Reader) ([]SubtitleCue, error) {
 	if reader == nil {
@@ -132,6 +134,12 @@ func ParseSRT(reader io.Reader) ([]SubtitleCue, error) {
 		start, err := parseSRTTimestamp(startText)
 		if err != nil {
 			return nil, err
+		}
+		// Position hints and converted WebVTT settings follow whitespace after
+		// the end timestamp. They are accepted but not rendered as layout.
+		endText = strings.TrimSpace(endText)
+		if split := strings.IndexFunc(endText, unicode.IsSpace); split >= 0 {
+			endText = endText[:split]
 		}
 		end, err := parseSRTTimestamp(endText)
 		if err != nil {

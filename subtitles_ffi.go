@@ -14,14 +14,15 @@ import (
 	"github.com/bstkhq/go-ffmpeg-ffi/avutil"
 )
 
-// SelectedSubtitleTrack returns an absolute stream index, -1 if disabled, or
+// SelectedSubtitleTrack returns a 1-based catalog position, -1 if disabled, or
 // -2 for an external SRT set with SetSRT. Subtitles are disabled on open.
 func (p *Player) SelectedSubtitleTrack() int { return p.subtitleIndex }
 
 // SelectSubtitleTrack loads only the selected text track into a bounded cue
 // timeline using a separate demuxer. It never decodes a second copy of the video
 // or audio. Loading is synchronous and cancellable; failure preserves selection.
-// Selection does not seek or interrupt playback. Use -1 to turn subtitles off.
+// Selection does not seek or interrupt playback. Use -1 to turn subtitles off,
+// or n > 0 for SubtitleTracks()[n-1]. Zero is invalid; subtitles start disabled.
 func (p *Player) SelectSubtitleTrack(ctx context.Context, index int) error {
 	if p.closed {
 		return errors.New("avebi: player is closed")
@@ -42,17 +43,11 @@ func (p *Player) SelectSubtitleTrack(ctx context.Context, index int) error {
 	if index == p.subtitleIndex {
 		return nil
 	}
-	var selected *SubtitleTrack
-	for i := range p.trackInfo.SubtitleTracks {
-		if p.trackInfo.SubtitleTracks[i].Index == index {
-			selected = &p.trackInfo.SubtitleTracks[i]
-			break
-		}
-	}
-	if selected == nil || !selected.Supported {
+	if index < 1 || index > len(p.trackInfo.SubtitleTracks) || !p.trackInfo.SubtitleTracks[index-1].Supported {
 		return fmt.Errorf("avebi: unsupported subtitle track %d", index)
 	}
-	timeline, err := loadEmbeddedSubtitles(ctx, p.source, index)
+	selected := p.trackInfo.SubtitleTracks[index-1]
+	timeline, err := loadEmbeddedSubtitles(ctx, p.source, selected.StreamIndex)
 	if err != nil {
 		return err
 	}

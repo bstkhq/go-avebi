@@ -1,8 +1,12 @@
 package mediaplayer
 
 import (
+	"bytes"
 	"fmt"
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"golang.org/x/image/font/gofont/goregular"
 	"image/color"
+	"sync"
 	"time"
 
 	"github.com/erparts/go-avebi"
@@ -10,6 +14,10 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 )
+
+var captionFont = sync.OnceValues(func() (*text.GoTextFaceSource, error) {
+	return text.NewGoTextFaceSource(bytes.NewReader(goregular.TTF))
+})
 
 func (g *Game) Draw(screen *ebiten.Image) {
 	g.mutex.Lock()
@@ -23,10 +31,14 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawDiagnostics(screen, layout.width)
 	g.drawControls(screen, layout)
 	if g.player != nil {
-		g.recordErrorLocked(g.player.DrawSubtitles(screen, &avebi.SubtitleStyle{
-			Bounds:   layout.subtitleBounds(),
-			FontSize: 20,
-		}))
+		cues, err := g.player.CurrentSubtitles()
+		g.recordErrorLocked(err)
+		font, fontErr := captionFont()
+		g.recordErrorLocked(fontErr)
+		if err == nil && fontErr == nil {
+			view := screen.SubImage(layout.subtitleBounds()).(*ebiten.Image)
+			g.recordErrorLocked(avebi.DrawSubtitles(view, cues, &text.GoTextFace{Source: font, Size: 20}))
+		}
 		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("A: audio %d   C: subtitles %d", g.player.SelectedAudioTrack(), g.player.SelectedSubtitleTrack()), 8, 24)
 	}
 	if g.lastError != nil {

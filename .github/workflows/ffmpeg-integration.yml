@@ -99,7 +99,7 @@ jobs:
             .ci-cache/media/av-smoke.mp4
 
       - name: Generate multilingual fixture before selecting decoder-only libraries
-        run: python3 scripts/create-multitrack-fixture.py .ci-cache/media/multitrack.mp4
+        run: go run ./scripts/create-multitrack-fixture.go .ci-cache/media/multitrack.mp4
 
       - name: Restore FFmpeg shared libraries
         id: ffmpeg-cache

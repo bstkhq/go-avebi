@@ -416,25 +416,20 @@ func (g *Game) applyPlaybackControlLocked(input controlInput) {
 	case actionToggleLoop:
 		g.player.SetLooping(!g.player.GetLooping())
 	case actionNextAudio:
-		index := -1
-		for i, track := range g.player.AudioTracks() {
-			if track.Index == g.player.SelectedAudioTrack() {
-				index = i
+		current, next := g.player.SelectedAudioTrack(), -1
+		for i := range g.player.AudioTracks() {
+			if i+1 > current {
+				next = i + 1
 				break
 			}
 		}
-		tracks := g.player.AudioTracks()
-		if index+1 < len(tracks) {
-			err = g.player.SelectAudioTrack(tracks[index+1].Index)
-		} else {
-			err = g.player.SelectAudioTrack(-1)
-		}
+		err = g.player.SelectAudioTrack(next)
 	case actionNextSubtitle:
 		index := g.player.SelectedSubtitleTrack()
 		next := -1
-		for _, track := range g.player.SubtitleTracks() {
-			if track.Supported && track.Index > index {
-				next = track.Index
+		for i, track := range g.player.SubtitleTracks() {
+			if track.Supported && i+1 > index {
+				next = i + 1
 				break
 			}
 		}
