@@ -25,31 +25,33 @@ type Options struct {
 // tests. Durations are available to Go callers while the millisecond fields
 // make the same state useful through go-ebiten-mcp.
 type Snapshot struct {
-	SubtitleBounds image.Rectangle       `json:"subtitle_bounds"`
-	AudioTrack     int                   `json:"audio_track"`
-	SubtitleTrack  int                   `json:"subtitle_track"`
-	AudioTracks    []avebi.AudioTrack    `json:"audio_tracks,omitempty"`
-	SubtitleTracks []avebi.SubtitleTrack `json:"subtitle_tracks,omitempty"`
-	Subtitles      []avebi.SubtitleCue   `json:"subtitles,omitempty"`
-	State          avebi.PlaybackState   `json:"-"`
-	StateName      string                `json:"state"`
-	Position       time.Duration         `json:"-"`
-	PositionMS     int64                 `json:"position_ms"`
-	Duration       time.Duration         `json:"-"`
-	DurationMS     int64                 `json:"duration_ms"`
-	FramePTS       time.Duration         `json:"-"`
-	FramePTSMS     int64                 `json:"frame_pts_ms"`
-	HasEnded       bool                  `json:"has_ended"`
-	HasAudio       bool                  `json:"has_audio"`
-	Looping        bool                  `json:"looping"`
-	Muted          bool                  `json:"muted"`
-	Volume         float64               `json:"volume"`
-	VideoWidth     int                   `json:"video_width"`
-	VideoHeight    int                   `json:"video_height"`
-	VideoCodec     string                `json:"video_codec"`
-	YUVShader      bool                  `json:"yuv_shader"`
-	Updates        uint64                `json:"updates"`
-	Error          string                `json:"error,omitempty"`
+	SubtitleBounds    image.Rectangle       `json:"subtitle_bounds"`
+	AudioTrack        int                   `json:"audio_track"`
+	SubtitleTrack     int                   `json:"subtitle_track"`
+	AudioTracks       []avebi.AudioTrack    `json:"audio_tracks,omitempty"`
+	SubtitleTracks    []avebi.SubtitleTrack `json:"subtitle_tracks,omitempty"`
+	Subtitles         []avebi.SubtitleCue   `json:"subtitles,omitempty"`
+	State             avebi.PlaybackState   `json:"-"`
+	StateName         string                `json:"state"`
+	Position          time.Duration         `json:"-"`
+	PositionMS        int64                 `json:"position_ms"`
+	Duration          time.Duration         `json:"-"`
+	DurationMS        int64                 `json:"duration_ms"`
+	FramePTS          time.Duration         `json:"-"`
+	FramePTSMS        int64                 `json:"frame_pts_ms"`
+	HasEnded          bool                  `json:"has_ended"`
+	HasAudio          bool                  `json:"has_audio"`
+	Looping           bool                  `json:"looping"`
+	Muted             bool                  `json:"muted"`
+	Volume            float64               `json:"volume"`
+	VideoWidth        int                   `json:"video_width"`
+	VideoHeight       int                   `json:"video_height"`
+	VideoCodec        string                `json:"video_codec"`
+	VideoFrameRateNum int                   `json:"video_frame_rate_num"`
+	VideoFrameRateDen int                   `json:"video_frame_rate_den"`
+	YUVShader         bool                  `json:"yuv_shader"`
+	Updates           uint64                `json:"updates"`
+	Error             string                `json:"error,omitempty"`
 }
 
 type pendingOpen struct {
@@ -245,6 +247,7 @@ func (g *Game) Snapshot() Snapshot {
 		snapshot.Error = g.lastError.Error()
 	}
 	if g.player != nil {
+		snapshot.VideoFrameRateNum, snapshot.VideoFrameRateDen = g.player.VideoFrameRate()
 		snapshot.AudioTrack = g.player.SelectedAudioTrack()
 		snapshot.SubtitleTrack = g.player.SelectedSubtitleTrack()
 		snapshot.AudioTracks = g.player.AudioTracks()

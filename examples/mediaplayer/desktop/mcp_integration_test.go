@@ -232,7 +232,11 @@ func runMCPControlIntegration(t *testing.T, driver *ebitenmcp.Driver) {
 	if seeked.State != avebi.Paused {
 		t.Fatalf("state after paused seek = %v, want Paused", seeked.State)
 	}
-	if seeked.FramePTS+50*time.Millisecond < wantSeek || seeked.FramePTS > wantSeek {
+	if seeked.VideoFrameRateNum <= 0 || seeked.VideoFrameRateDen <= 0 {
+		t.Fatal("seek fixture has no frame rate")
+	}
+	frameDuration := time.Second * time.Duration(seeked.VideoFrameRateDen) / time.Duration(seeked.VideoFrameRateNum)
+	if seeked.FramePTS+frameDuration+time.Nanosecond < wantSeek || seeked.FramePTS > wantSeek {
 		t.Fatalf("frame PTS after seek = %s, want frame covering %s", seeked.FramePTS, wantSeek)
 	}
 	_ = driver.Screenshot()
