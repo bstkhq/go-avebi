@@ -71,15 +71,17 @@ type ffiLocalController struct {
 	referencePosition time.Duration
 	staticPosition    time.Duration
 
-	lastVideo          *backendFrame
-	videoQueue         []backendFrame
-	videoBuffers       backendVideoBufferPool
-	audioQueue         []byte
-	audioReady         *sync.Cond
-	audioReadBytes     int64
-	audioSampleRate    int
-	audioPadded        bool
-	audioClockFinished bool
+	lastVideo             *backendFrame
+	videoQueue            []backendFrame
+	videoBuffers          backendVideoBufferPool
+	audioQueue            []byte
+	audioReady            *sync.Cond
+	audioReadBytes        int64
+	audioGapFrames        int64
+	audioSampleRate       int
+	audioClockFinished    bool
+	audioPlaybackTime     time.Time
+	audioPlaybackPosition time.Duration
 
 	hasAudio           bool
 	audioPlayer        ffiAudioPlayer
@@ -301,11 +303,7 @@ func (c *ffiLocalController) noLockPrimeAfterSeek() (*backendFrame, error) {
 			return c.lastVideo, nil
 		case backendFrameAudio:
 			if c.hasAudio {
-				if c.waitingForAudioPTS {
-					c.firstAudioPTS = frame.PTS
-					c.waitingForAudioPTS = false
-				}
-				c.audioQueue = append(c.audioQueue, frame.Audio.PCM...)
+				c.noLockQueueAudio(frame)
 			}
 		}
 	}
@@ -328,6 +326,7 @@ func (c *ffiLocalController) noLockPosition(now time.Time) (time.Duration, error
 		position = c.staticPosition
 	case c.hasAudio && c.audioPlayer != nil && !c.waitingForAudioPTS:
 		position = c.firstAudioPTS + c.audioPlayer.Position()
+		c.audioPlaybackPosition, c.audioPlaybackTime = position, now
 	case c.hasAudio:
 		position = c.staticPosition
 	default:
@@ -593,11 +592,14 @@ func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, e
 		if c.closed || generation != c.decodeGeneration || !c.hasAudio {
 			return served, io.EOF
 		}
-		if len(c.videoQueue) >= maxAudioReadAheadFrames && c.audioPlayer != nil && !c.waitingForAudioPTS {
+		if len(c.videoQueue) >= maxAudioReadAheadFrames && c.state == Playing && !c.audioPlaybackTime.IsZero() {
 			// Rendering may be suspended while audio still plays. Retain the
 			// latest due frame, but release superseded queued frames. Do not
 			// replace lastVideo here: the game thread may be copying it.
-			position := c.firstAudioPTS + c.audioPlayer.Position()
+			// Never call the output from its reader: synchronous Play can hold
+			// the output's own mutex. Extrapolate the last sampled playback
+			// clock while rendering is suspended; the game resamples it normally.
+			position := c.audioPlaybackPosition + time.Since(c.audioPlaybackTime)
 			drop := 0
 			for drop+1 < len(c.videoQueue) && c.videoQueue[drop+1].PTS+c.videoQueue[drop+1].Duration <= position {
 				recycleBackendFrame(&c.videoBuffers, &c.videoQueue[drop])
@@ -662,22 +664,7 @@ func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, e
 		case backendFrameVideo:
 			c.videoQueue = append(c.videoQueue, frame)
 		case backendFrameAudio:
-			if c.waitingForAudioPTS {
-				c.firstAudioPTS = frame.PTS
-				c.staticPosition = frame.PTS
-				c.waitingForAudioPTS = false
-			}
-			pcm := frame.Audio.PCM
-			if c.audioPadded && frame.Audio.SampleRate > 0 {
-				// A delayed packet can overlap silence already handed to the
-				// device. Do not replay those samples on a later media clock.
-				end := c.noLockAudioReadPosition()
-				if end > frame.PTS {
-					skip := min(int(audioFramesForDuration(end-frame.PTS, frame.Audio.SampleRate))*4, len(pcm))
-					pcm = pcm[skip:]
-				}
-			}
-			c.audioQueue = append(c.audioQueue, pcm...)
+			c.noLockQueueAudio(frame)
 		}
 
 		copied := c.noLockCopyAudio(buffer)
@@ -706,6 +693,10 @@ func (c *ffiLocalController) closeDecoder() error {
 }
 
 func (c *ffiLocalController) noLockCopyAudio(buffer []byte) int {
+	gap := int(min(int64(len(buffer)/4), c.audioGapFrames)) * 4
+	clear(buffer[:gap])
+	c.audioGapFrames -= int64(gap / 4)
+	buffer = buffer[gap:]
 	copied := copy(buffer, c.audioQueue)
 	if copied == len(c.audioQueue) {
 		c.audioQueue = c.audioQueue[:0]
@@ -713,18 +704,38 @@ func (c *ffiLocalController) noLockCopyAudio(buffer []byte) int {
 		remaining := copy(c.audioQueue, c.audioQueue[copied:])
 		c.audioQueue = c.audioQueue[:remaining]
 	}
-	c.audioReadBytes += int64(copied)
-	return copied
+	c.audioReadBytes += int64(gap + copied)
+	return gap + copied
+}
+
+func (c *ffiLocalController) noLockQueueAudio(frame backendFrame) {
+	if frame.Audio.SampleRate > 0 {
+		c.audioSampleRate = frame.Audio.SampleRate
+	}
+	if c.waitingForAudioPTS {
+		// A selected track may start later than the current media position.
+		// Preserve that position and emit its leading gap as bounded silence.
+		c.firstAudioPTS = c.staticPosition
+		c.waitingForAudioPTS = false
+	}
+	pcm := frame.Audio.PCM
+	if c.audioSampleRate > 0 {
+		start := audioFramesForDuration(frame.PTS-c.firstAudioPTS, c.audioSampleRate)
+		queuedEnd := c.audioReadBytes/4 + c.audioGapFrames + int64(len(c.audioQueue)/4)
+		if start > queuedEnd && len(c.audioQueue) == 0 {
+			c.audioGapFrames += start - queuedEnd
+		} else if start < queuedEnd {
+			// Trim preroll or overlap with silence already supplied to the device.
+			skip := int(min(queuedEnd-start, int64(len(pcm)/4))) * 4
+			pcm = pcm[skip:]
+		}
+	}
+	c.audioQueue = append(c.audioQueue, pcm...)
 }
 
 // Split whole seconds before multiplication to avoid overflowing long media.
 func audioFramesForDuration(value time.Duration, rate int) int64 {
 	return int64(value/time.Second)*int64(rate) + int64(value%time.Second)*int64(rate)/int64(time.Second)
-}
-
-func (c *ffiLocalController) noLockAudioReadPosition() time.Duration {
-	samples, rate := c.audioReadBytes/4, int64(c.audioSampleRate)
-	return c.firstAudioPTS + time.Duration(samples/rate)*time.Second + time.Duration(samples%rate)*time.Second/time.Duration(rate)
 }
 
 func (c *ffiLocalController) noLockAudioSilence(buffer []byte, until time.Duration) int {
@@ -742,7 +753,6 @@ func (c *ffiLocalController) noLockAudioSilence(buffer []byte, until time.Durati
 	n := int(min(int64(len(buffer)/4), frames)) * 4
 	clear(buffer[:n])
 	c.audioReadBytes += int64(n)
-	c.audioPadded = true
 	return n
 }
 
@@ -755,6 +765,9 @@ func (c *ffiLocalController) noLockPlayAudioPlayer() {
 	c.mutex.Lock()
 	if c.closed || generation != c.decodeGeneration || c.state != Playing {
 		player.Pause()
+	} else {
+		c.audioPlaybackPosition = c.firstAudioPTS + player.Position()
+		c.audioPlaybackTime = time.Now()
 	}
 }
 
@@ -815,7 +828,8 @@ func (c *ffiLocalController) noLockResetPlayback(position time.Duration) {
 	c.firstAudioPTS = position
 	c.audioEOF = false
 	c.audioReadBytes = 0
-	c.audioPadded = false
+	c.audioGapFrames = 0
+	c.audioPlaybackTime = time.Time{}
 	c.audioClockFinished = false
 	if c.audioReady != nil {
 		c.audioReady.Broadcast()

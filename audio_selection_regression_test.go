@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -103,7 +105,11 @@ func shortAudioFixture(t *testing.T) string {
 }
 
 func TestShortSelectedAudioKeepsVideoClockAndBoundedQueue(t *testing.T) {
-	d, err := openFFmpegDecoder(context.Background(), shortAudioFixture(t), backendOpenOptions{OutputSampleRate: 48000})
+	testShortSelectedAudioKeepsVideoClockAndBoundedQueue(t, shortAudioFixture(t))
+}
+
+func testShortSelectedAudioKeepsVideoClockAndBoundedQueue(t *testing.T, path string) {
+	d, err := openFFmpegDecoder(context.Background(), path, backendOpenOptions{OutputSampleRate: 48000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +196,10 @@ func TestShortAudioPublicPlayerPreservesRealTimeVideo(t *testing.T) {
 	if os.Getenv("AVEBI_TEST_AUDIO") != "1" {
 		t.Skip("requires realtime audio sink")
 	}
-	path := shortAudioFixture(t)
+	testShortAudioPublicPlayerPreservesRealTimeVideo(t, shortAudioFixture(t))
+}
+
+func testShortAudioPublicPlayerPreservesRealTimeVideo(t *testing.T, path string) {
 	if err := CreateAudioContextForMedia(path); err != nil && !errors.Is(err, ErrNonNilAudioContext) {
 		t.Fatal(err)
 	}
@@ -255,6 +264,7 @@ func TestDrainedAudioTailPauseDoesNotAdvanceClock(t *testing.T) {
 
 // Model the synchronous prefill performed by the Windows audio device.
 type prefillAudioPlayer struct {
+	mutex sync.Mutex
 	fakeFFmpegAudioPlayer
 	source     io.Reader
 	bufferSize int
@@ -265,7 +275,15 @@ func (p *prefillAudioPlayer) SetBufferSize(duration time.Duration) {
 	p.bufferSize = int(audioFramesForDuration(duration, 48000)) * 4
 }
 
+func (p *prefillAudioPlayer) Position() time.Duration {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	return p.position
+}
+
 func (p *prefillAudioPlayer) Play() {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
 	p.playing = true
 	_, p.readErr = io.ReadFull(p.source, make([]byte, p.bufferSize))
 }
@@ -306,5 +324,79 @@ func TestHighFrameRateSilentTailStartsWithSynchronousPrefill(t *testing.T) {
 				t.Fatal("synchronous prefill blocked before device clock could start")
 			}
 		})
+	}
+}
+
+func delayedAudioFixture(t *testing.T) string {
+	t.Helper()
+	if path := os.Getenv("AVEBI_LATE_AUDIO_MEDIA"); path != "" {
+		return path
+	}
+	original := shortAudioFixture(t)
+	path := filepath.Join(t.TempDir(), "late-audio.mp4")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-y", "-i", original,
+		"-itsoffset", "4", "-i", original, "-map", "0:v", "-map", "0:a:0", "-map", "1:a:1", "-c", "copy", path)
+	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("late fixture: %v\n%s", err, out)
+	}
+	return path
+}
+
+func TestDelayedSelectedAudioPreservesVideoClock(t *testing.T) {
+	testShortSelectedAudioKeepsVideoClockAndBoundedQueue(t, delayedAudioFixture(t))
+}
+
+func TestDelayedAudioPublicPlayerPreservesRealTimeVideo(t *testing.T) {
+	if os.Getenv("AVEBI_TEST_AUDIO") != "1" {
+		t.Skip("requires realtime audio sink")
+	}
+	testShortAudioPublicPlayerPreservesRealTimeVideo(t, delayedAudioFixture(t))
+}
+
+func TestLeadingAudioGapDuringSeekPriming(t *testing.T) {
+	d := &fakeMediaDecoder{info: backendMediaInfo{Audio: &backendAudioInfo{SampleRate: 48000}},
+		frames: []backendFrame{
+			{Kind: backendFrameAudio, PTS: 4 * time.Second, Audio: backendAudioFrame{SampleRate: 48000, PCM: []byte{1, 2, 3, 4}}},
+			{Kind: backendFrameVideo, PTS: 3 * time.Second},
+		}}
+	c := newFFmpegLocalController(d)
+	defer c.Close()
+	c.noLockResetPlayback(3 * time.Second)
+	if _, err := c.noLockPrimeAfterSeek(); err != nil {
+		t.Fatal(err)
+	}
+	if c.firstAudioPTS != 3*time.Second || c.audioGapFrames != 48000 || len(c.audioQueue) != 4 {
+		t.Fatalf("gap was not retained: origin=%v gap=%d pcm=%d", c.firstAudioPTS, c.audioGapFrames, len(c.audioQueue))
+	}
+	for i := 0; i < 100; i++ {
+		buffer := make([]byte, 1920)
+		n := c.noLockCopyAudio(buffer)
+		if n != len(buffer) || strings.Trim(string(buffer), "\x00") != "" {
+			t.Fatal("gap is not silent")
+		}
+	}
+	buffer := make([]byte, 4)
+	if c.noLockCopyAudio(buffer) != 4 || string(buffer) != string([]byte{1, 2, 3, 4}) {
+		t.Fatal("audio after gap was lost")
+	}
+}
+
+func TestPersistentSubtitleSameTimeReplacementReleasesBudget(t *testing.T) {
+	b := embeddedSubtitleBuilder{pending: -1}
+	text := strings.Repeat("x", 1<<20)
+	for i := 0; i < 17; i++ {
+		if err := b.add(&ffmpeg.Subtitle{PTS: 1000000, Text: text, EndTime: ffmpeg.SubtitleEndTimeUntilNext}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(b.cues) != 1 || b.bytes != len(text) {
+		t.Fatalf("retained=%d bytes=%d", len(b.cues), b.bytes)
+	}
+	if err := b.add(&ffmpeg.Subtitle{PTS: 1000000}); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.cues) != 0 || b.bytes != 0 {
+		t.Fatal("same-time clear retained text budget")
 	}
 }

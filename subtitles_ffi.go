@@ -176,6 +176,7 @@ func (b *embeddedSubtitleBuilder) add(subtitle *ffmpeg.Subtitle) error {
 			return errors.New("avebi: persistent subtitles out of order")
 		}
 		if start == previous.Start {
+			b.bytes -= len(previous.Text)
 			b.cues = b.cues[:b.pending]
 		} else {
 			previous.End = start
