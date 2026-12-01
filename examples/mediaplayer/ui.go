@@ -2,7 +2,6 @@ package mediaplayer
 
 import (
 	"fmt"
-	"image"
 	"image/color"
 	"time"
 
@@ -25,7 +24,7 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawControls(screen, layout)
 	if g.player != nil {
 		g.recordErrorLocked(g.player.DrawSubtitles(screen, &avebi.SubtitleStyle{
-			Bounds:   image.Rect(controlMargin, max(24, layout.panelY-72), layout.width-controlMargin, layout.panelY-8),
+			Bounds:   layout.subtitleBounds(),
 			FontSize: 20,
 		}))
 		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("A: audio %d   C: subtitles %d", g.player.SelectedAudioTrack(), g.player.SelectedSubtitleTrack()), 8, 24)

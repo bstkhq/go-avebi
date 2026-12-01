@@ -99,43 +99,55 @@ func ParseSRT(reader io.Reader) ([]SubtitleCue, error) {
 	}
 	input := strings.TrimPrefix(string(data), "\ufeff")
 	input = strings.ReplaceAll(strings.ReplaceAll(input, "\r\n", "\n"), "\r", "\n")
-	lines := strings.Split(input, "\n")
+	// Iterate without allocating one string header per line. A file containing
+	// only newlines should use space proportional to its bytes, not its lines.
+	lineNumber := 0
+	nextLine := func() (string, bool) {
+		if input == "" {
+			return "", false
+		}
+		line, rest, _ := strings.Cut(input, "\n")
+		input = rest
+		lineNumber++
+		return line, true
+	}
 	var cues []SubtitleCue
-	for i := 0; i < len(lines); {
-		if strings.TrimSpace(lines[i]) == "" {
-			i++
+	for line, ok := nextLine(); ok; line, ok = nextLine() {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if !strings.Contains(lines[i], "-->") {
-			if _, err := strconv.Atoi(strings.TrimSpace(lines[i])); err != nil {
-				return nil, fmt.Errorf("avebi: invalid SRT sequence at line %d", i+1)
+		if !strings.Contains(line, "-->") {
+			if _, err := strconv.Atoi(strings.TrimSpace(line)); err != nil {
+				return nil, fmt.Errorf("avebi: invalid SRT sequence at line %d", lineNumber)
 			}
-			i++
+			line, ok = nextLine()
+			if !ok {
+				return nil, fmt.Errorf("avebi: missing SRT timing")
+			}
 		}
-		if i >= len(lines) {
-			return nil, fmt.Errorf("avebi: missing SRT timing")
+		startText, endText, found := strings.Cut(line, "-->")
+		if !found {
+			return nil, fmt.Errorf("avebi: invalid SRT timing at line %d", lineNumber)
 		}
-		parts := strings.Split(lines[i], "-->")
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("avebi: invalid SRT timing at line %d", i+1)
-		}
-		start, err := parseSRTTimestamp(parts[0])
+		start, err := parseSRTTimestamp(startText)
 		if err != nil {
 			return nil, err
 		}
-		end, err := parseSRTTimestamp(parts[1])
+		end, err := parseSRTTimestamp(endText)
 		if err != nil {
 			return nil, err
 		}
-		i++
-		first := i
-		for i < len(lines) && strings.TrimSpace(lines[i]) != "" {
-			i++
+		var text strings.Builder
+		for line, ok := nextLine(); ok && strings.TrimSpace(line) != ""; line, ok = nextLine() {
+			if text.Len() != 0 {
+				text.WriteByte('\n')
+			}
+			text.WriteString(line)
 		}
-		if first == i {
+		if text.Len() == 0 {
 			return nil, fmt.Errorf("avebi: empty SRT cue")
 		}
-		cues = append(cues, SubtitleCue{start, end, strings.Join(lines[first:i], "\n")})
+		cues = append(cues, SubtitleCue{start, end, text.String()})
 		if len(cues) > maxSubtitleCues {
 			return nil, fmt.Errorf("avebi: too many SRT cues")
 		}

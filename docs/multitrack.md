@@ -55,6 +55,16 @@ volume, mute and loop settings survive; a switch after EOF stays stopped.
 The switch is synchronous and may introduce a short pause. It is not a
 sample-continuous crossfade. `SelectAudioTrack(-1)` disables audio and uses the
 video playback clock; selecting a track restores the audio clock.
+Each output owns a reader tied to its playback generation, so a retired output
+cannot consume the new track. Device startup is outside the state mutex because
+some platforms synchronously read the first buffer.
+
+Audio reads retain at most 16 decoded video frames. If audio is absent over a
+video interval, silence is supplied on demand up to the buffered video time;
+late PCM overlapping that interval is trimmed. Superseded queued video frames
+are released when rendering is suspended. Once audio is drained, any remaining
+video time advances at wall-clock speed, rather than jumping to the container's
+end. Pause, seek and replay reset or preserve that clock as appropriate.
 
 An invalid index or incompatible audio context leaves playback unchanged.
 A native seek failure stops playback because the demuxer position may have
@@ -83,7 +93,9 @@ Both paths limit a timeline to 100,000 cues and 16 MiB of text; SRT input itself
 is limited to 16 MiB. Embedded timestamps must be nonnegative and have valid
 end times. Supported embedded codecs are `mov_text`, `subrip`, `ass`, `ssa` and
 `text`; bitmap subtitles are not supported. ASS headers/overrides are reduced
-to plain text. Fonts, karaoke, positioning and drawing effects are not retained.
+to plain text. A native until-next marker remains active until the next decoded
+replacement or clear event; it is not interpreted as a finite 49-day interval.
+Fonts, karaoke, positioning and drawing effects are not retained.
 External SRT markup is treated as literal text, not interpreted as HTML.
 
 `CurrentSubtitles()` returns copies of all cues active on `[Start, End)` at the

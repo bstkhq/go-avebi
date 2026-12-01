@@ -129,8 +129,7 @@ func loadEmbeddedSubtitles(ctx context.Context, source string, index int) (subti
 		return subtitleTimeline{}, fmt.Errorf("avebi: subtitle track %d not found", index)
 	}
 	defer decoder.Close()
-	var cues []SubtitleCue
-	bytes := 0
+	builder := embeddedSubtitleBuilder{pending: -1}
 	for {
 		packet, err := d.ReadPacketContext(ctx)
 		if err != nil {
@@ -140,33 +139,71 @@ func loadEmbeddedSubtitles(ctx context.Context, source string, index int) (subti
 			break
 		}
 		if packet.StreamIndex() != index {
-			_ = packet.Free()
 			continue
 		}
 		subtitle, err := decoder.Decode(packet)
-		_ = packet.Free()
 		if err != nil {
 			return subtitleTimeline{}, err
 		}
-		if subtitle == nil || subtitle.Text == "" {
-			continue
+		if err := builder.add(subtitle); err != nil {
+			return subtitleTimeline{}, err
 		}
-		if subtitle.PTS == avutil.AV_NOPTS_VALUE {
-			return subtitleTimeline{}, errors.New("avebi: subtitle has no timestamp")
-		}
-		if subtitle.PTS < 0 || subtitle.PTS > math.MaxInt64/int64(time.Microsecond) {
-			return subtitleTimeline{}, errors.New("avebi: subtitle timestamp out of range")
-		}
-		base := time.Duration(subtitle.PTS) * time.Microsecond
-		if subtitle.EndTime > time.Duration(math.MaxInt64)-base {
-			return subtitleTimeline{}, errors.New("avebi: subtitle end overflows")
-		}
-		text := subtitlePlainText(subtitle.Text, subtitle.Type == ffmpeg.SubtitleTypeASS)
-		bytes += len(text)
-		if bytes > maxSubtitleBytes || len(cues) >= maxSubtitleCues {
-			return subtitleTimeline{}, errors.New("avebi: embedded subtitle limit exceeded")
-		}
-		cues = append(cues, SubtitleCue{base + subtitle.StartTime, base + subtitle.EndTime, text})
 	}
-	return newSubtitleTimeline(cues)
+	return newSubtitleTimeline(builder.cues)
+}
+
+// A persistent cue ends at the next replacement or clear event, not at the
+// numeric UINT32_MAX marker. Keep it open at EOF; playback state hides ended media.
+type embeddedSubtitleBuilder struct {
+	cues    []SubtitleCue
+	bytes   int
+	pending int
+}
+
+func (b *embeddedSubtitleBuilder) add(subtitle *ffmpeg.Subtitle) error {
+	if subtitle == nil || (subtitle.Text == "" && b.pending < 0) {
+		return nil
+	}
+	if subtitle.PTS == avutil.AV_NOPTS_VALUE {
+		return errors.New("avebi: subtitle has no timestamp")
+	}
+	if subtitle.PTS < 0 || subtitle.PTS > math.MaxInt64/int64(time.Microsecond) {
+		return errors.New("avebi: subtitle timestamp out of range")
+	}
+	base := time.Duration(subtitle.PTS) * time.Microsecond
+	if subtitle.StartTime < 0 || subtitle.StartTime > time.Duration(math.MaxInt64)-base {
+		return errors.New("avebi: subtitle start overflows")
+	}
+	start := base + subtitle.StartTime
+	if b.pending >= 0 {
+		previous := &b.cues[b.pending]
+		if start < previous.Start {
+			return errors.New("avebi: persistent subtitles out of order")
+		}
+		if start == previous.Start {
+			b.cues = b.cues[:b.pending]
+		} else {
+			previous.End = start
+		}
+		b.pending = -1
+	}
+	text := subtitlePlainText(subtitle.Text, subtitle.Type == ffmpeg.SubtitleTypeASS)
+	if text == "" {
+		return nil
+	}
+	end := time.Duration(math.MaxInt64)
+	if subtitle.EndTime != ffmpeg.SubtitleEndTimeUntilNext {
+		if subtitle.EndTime > time.Duration(math.MaxInt64)-base {
+			return errors.New("avebi: subtitle end overflows")
+		}
+		end = base + subtitle.EndTime
+	} else {
+		b.pending = len(b.cues)
+	}
+	b.bytes += len(text)
+	if b.bytes > maxSubtitleBytes || len(b.cues) >= maxSubtitleCues {
+		return errors.New("avebi: embedded subtitle limit exceeded")
+	}
+	b.cues = append(b.cues, SubtitleCue{start, end, text})
+	return nil
 }

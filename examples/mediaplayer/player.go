@@ -5,6 +5,7 @@ package mediaplayer
 import (
 	"context"
 	"errors"
+	"image"
 	"os"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Options struct {
 // tests. Durations are available to Go callers while the millisecond fields
 // make the same state useful through go-ebiten-mcp.
 type Snapshot struct {
+	SubtitleBounds image.Rectangle       `json:"subtitle_bounds"`
 	AudioTrack     int                   `json:"audio_track"`
 	SubtitleTrack  int                   `json:"subtitle_track"`
 	AudioTracks    []avebi.AudioTrack    `json:"audio_tracks,omitempty"`
@@ -217,25 +219,27 @@ func (g *Game) Snapshot() Snapshot {
 	g.mutex.Lock()
 	defer g.mutex.Unlock()
 
+	layout := newControlLayout(g.layoutWidth, g.layoutHeight, g.filePicker != nil)
 	snapshot := Snapshot{
-		State:       g.state,
-		StateName:   g.state.String(),
-		Position:    g.position,
-		PositionMS:  g.position.Milliseconds(),
-		Duration:    g.duration,
-		DurationMS:  g.duration.Milliseconds(),
-		FramePTS:    g.framePTS,
-		FramePTSMS:  g.framePTS.Milliseconds(),
-		HasEnded:    g.hasEnded,
-		HasAudio:    g.hasAudio,
-		Looping:     g.looping,
-		Muted:       g.muted,
-		Volume:      g.volume,
-		VideoWidth:  g.videoWidth,
-		VideoHeight: g.videoHeight,
-		VideoCodec:  g.videoCodec,
-		YUVShader:   g.opts.UseYUVShader,
-		Updates:     g.updates,
+		SubtitleBounds: layout.subtitleBounds(),
+		State:          g.state,
+		StateName:      g.state.String(),
+		Position:       g.position,
+		PositionMS:     g.position.Milliseconds(),
+		Duration:       g.duration,
+		DurationMS:     g.duration.Milliseconds(),
+		FramePTS:       g.framePTS,
+		FramePTSMS:     g.framePTS.Milliseconds(),
+		HasEnded:       g.hasEnded,
+		HasAudio:       g.hasAudio,
+		Looping:        g.looping,
+		Muted:          g.muted,
+		Volume:         g.volume,
+		VideoWidth:     g.videoWidth,
+		VideoHeight:    g.videoHeight,
+		VideoCodec:     g.videoCodec,
+		YUVShader:      g.opts.UseYUVShader,
+		Updates:        g.updates,
 	}
 	if g.lastError != nil {
 		snapshot.Error = g.lastError.Error()

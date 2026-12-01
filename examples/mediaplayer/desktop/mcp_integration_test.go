@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -115,7 +116,9 @@ func TestFFmpegMCPMultitrack(t *testing.T) {
 		for n := 0; n < 4 && mcpSnapshot(t, driver).AudioTrack != initial.AudioTracks[i].Index; n++ {
 			driver.Tap(ebiten.KeyA)
 		}
-		driver.Tap(ebiten.KeyC)
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != initial.SubtitleTracks[i].Index; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
 		snapshot := mcpSnapshot(t, driver)
 		if snapshot.State != avebi.Paused || snapshot.Position < before.Position || snapshot.Position > before.Position+time.Millisecond {
 			t.Fatalf("paused language switch moved clock: before %+v after %+v", before, snapshot)
@@ -124,10 +127,24 @@ func TestFFmpegMCPMultitrack(t *testing.T) {
 			t.Fatalf("subtitle selection: %+v", snapshot)
 		}
 		capture := driver.Screenshot()
-		if i > 0 && bytes.Equal(previousPixels, capture.Pix) {
-			t.Fatal("rendered language did not change")
+		pixels := subtitlePixels(capture, snapshot.SubtitleBounds)
+		if i > 0 && bytes.Equal(previousPixels, pixels) {
+			t.Fatal("rendered caption language did not change")
 		}
-		previousPixels = append(previousPixels[:0], capture.Pix...)
+		previousPixels = append(previousPixels[:0], pixels...)
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != -1; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
+		off := mcpSnapshot(t, driver)
+		if off.SubtitleTrack != -1 || off.Position != snapshot.Position || off.FramePTS != snapshot.FramePTS {
+			t.Fatal("caption negative control changed video or time")
+		}
+		if bytes.Equal(pixels, subtitlePixels(driver.Screenshot(), snapshot.SubtitleBounds)) {
+			t.Fatal("caption region is identical with subtitles disabled")
+		}
+		for n := 0; n < 4 && mcpSnapshot(t, driver).SubtitleTrack != initial.SubtitleTracks[i].Index; n++ {
+			driver.Tap(ebiten.KeyC)
+		}
 		if dir := os.Getenv("AVEBI_MCP_CAPTURE_DIR"); dir != "" {
 			file, err := os.Create(filepath.Join(dir, "subtitles-"+language+".png"))
 			if err != nil {
@@ -524,4 +541,16 @@ func goroutineDump() string {
 		return buffer.String()[:limit] + "\n... truncated ..."
 	}
 	return buffer.String()
+}
+
+// Ignore the track-index HUD and playback controls: only actual caption pixels
+// at a fixed video frame can establish that subtitle rendering changed.
+func subtitlePixels(frame *image.RGBA, bounds image.Rectangle) []byte {
+	bounds = bounds.Intersect(frame.Bounds())
+	var pixels []byte
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		i := frame.PixOffset(bounds.Min.X, y)
+		pixels = append(pixels, frame.Pix[i:i+bounds.Dx()*4]...)
+	}
+	return pixels
 }

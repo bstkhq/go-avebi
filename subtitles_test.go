@@ -59,3 +59,18 @@ func TestASSPlainTextPreservesCommasAndNewlines(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSRTBlankLinesDoNotAllocateLineTable(t *testing.T) {
+	input := strings.Repeat("\n", 1<<20)
+	result := testing.Benchmark(func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			cues, err := ParseSRT(strings.NewReader(input))
+			if err != nil || len(cues) != 0 {
+				b.Fatal("blank input produced cues", err)
+			}
+		}
+	})
+	if got := result.AllocedBytesPerOp(); got > 12<<20 {
+		t.Fatalf("1 MiB blank SRT allocated %d bytes", got)
+	}
+}

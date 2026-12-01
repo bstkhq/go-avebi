@@ -169,6 +169,7 @@ func (c *ffiLocalController) selectAudioTrack(index, sampleRate int) (*backendFr
 		return nil, err
 	}
 	c.hasAudio = c.info.Audio != nil
+	c.audioSampleRate = sampleRate
 	c.noLockResetPlayback(position)
 	frame, err := c.noLockFinishSeek(position, previousState, true)
 	if err != nil {
