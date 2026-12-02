@@ -589,6 +589,12 @@ func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, e
 	}
 
 	served := c.noLockCopyAudio(buffer)
+	// The output can request a large prefetch buffer while the audio clock
+	// waits for this reader. Return available PCM before decoding more video:
+	// io.Reader permits a short read, and the output will refill as needed.
+	if served > 0 {
+		return served, nil
+	}
 	buffer = buffer[served:]
 	for len(buffer) > 0 {
 		if c.closed || generation != c.decodeGeneration || !c.hasAudio {
@@ -672,6 +678,9 @@ func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, e
 		copied := c.noLockCopyAudio(buffer)
 		served += copied
 		buffer = buffer[copied:]
+		if served > 0 {
+			return served, nil
+		}
 	}
 	return served, nil
 }
@@ -856,7 +865,13 @@ func newEbitengineAudioPlayer(source io.Reader) (ffiAudioPlayer, error) {
 	if ctx == nil {
 		return nil, ErrNilAudioContext
 	}
-	return ctx.NewPlayer(source)
+	reader := newPrefetchAudioReader(source, ctx.SampleRate())
+	player, err := ctx.NewPlayer(reader)
+	if err != nil {
+		reader.cancel()
+		return nil, err
+	}
+	return &prefetchAudioPlayer{ffiAudioPlayer: player, reader: reader}, nil
 }
 
 func (c *ffiLocalController) noLockCloseAudioPlayer() error {
@@ -866,6 +881,9 @@ func (c *ffiLocalController) noLockCloseAudioPlayer() error {
 	}
 	if c.audioPlayer == nil {
 		return nil
+	}
+	if player, ok := c.audioPlayer.(interface{ cancelRead() }); ok {
+		player.cancelRead()
 	}
 	c.audioPlayer.Pause()
 	err := c.audioPlayer.Close()
