@@ -5,6 +5,7 @@ package avebi
 import (
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 // prefetchAudioReader keeps decoder work outside Ebitengine's timeStream.Read
@@ -20,6 +21,7 @@ type prefetchAudioReader struct {
 	err    error
 	closed bool
 	done   chan struct{}
+	demand atomic.Int32
 }
 
 func newPrefetchAudioReader(source io.Reader, sampleRate int) *prefetchAudioReader {
@@ -46,7 +48,15 @@ func (r *prefetchAudioReader) fill() {
 		available := min(len(block), len(r.buffer)-r.size)
 		r.mu.Unlock()
 
-		n, err := r.source.Read(block[:available])
+		var n int
+		var err error
+		if source, ok := r.source.(interface {
+			readAhead([]byte, func() bool) (int, error)
+		}); ok {
+			n, err = source.readAhead(block[:available], r.outputWaiting)
+		} else {
+			n, err = r.source.Read(block[:available])
+		}
 		r.mu.Lock()
 		if r.closed {
 			r.mu.Unlock()
@@ -73,6 +83,10 @@ func (r *prefetchAudioReader) Read(dst []byte) (int, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.size == 0 && !r.closed && r.err == nil {
+		r.demand.Add(1)
+		defer r.demand.Add(-1)
+	}
 	for !r.closed && r.size == 0 && r.err == nil {
 		r.ready.Wait()
 	}
@@ -91,6 +105,14 @@ func (r *prefetchAudioReader) Read(dst []byte) (int, error) {
 	r.size -= n
 	r.ready.Broadcast()
 	return n, nil
+}
+
+func (r *prefetchAudioReader) outputWaiting() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// A woken consumer may not yet have copied a block just published by the
+	// producer. Those samples already satisfy demand; do not synthesize more.
+	return !r.closed && r.size == 0 && r.demand.Load() > 0
 }
 
 // cancel releases the output immediately, including when a decoder read is

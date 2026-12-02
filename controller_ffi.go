@@ -568,6 +568,10 @@ func (r *ffiAudioReader) Read(buffer []byte) (int, error) {
 	return r.controller.readAudio(buffer, r.generation)
 }
 
+func (r *ffiAudioReader) readAhead(buffer []byte, outputWaiting func() bool) (int, error) {
+	return r.controller.readAudioWithDemand(buffer, r.generation, outputWaiting)
+}
+
 func (c *ffiLocalController) Read(buffer []byte) (int, error) {
 	c.mutex.Lock()
 	generation := c.decodeGeneration
@@ -576,6 +580,10 @@ func (c *ffiLocalController) Read(buffer []byte) (int, error) {
 }
 
 func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, error) {
+	return c.readAudioWithDemand(buffer, generation, nil)
+}
+
+func (c *ffiLocalController) readAudioWithDemand(buffer []byte, generation uint64, outputWaiting func() bool) (int, error) {
 	if len(buffer)&3 != 0 {
 		buffer = buffer[:len(buffer)&(math.MaxInt-3)]
 	}
@@ -622,19 +630,22 @@ func (c *ffiLocalController) readAudio(buffer []byte, generation uint64) (int, e
 		if len(c.videoQueue) >= maxAudioReadAheadFrames {
 			// Missing/ended audio must not cause an unbounded search through the
 			// rest of the video. Supply silence only up to buffered video time.
-			last := c.videoQueue[len(c.videoQueue)-1]
-			copied := c.noLockAudioSilence(buffer, last.PTS+last.Duration)
-			served += copied
-			buffer = buffer[copied:]
-			if copied == 0 {
-				wake := time.AfterFunc(10*time.Millisecond, func() {
-					c.mutex.Lock()
-					c.audioReady.Broadcast()
-					c.mutex.Unlock()
-				})
-				c.audioReady.Wait()
-				wake.Stop()
+			// A full video queue limits speculative prefetch; it does not
+			// establish an audio gap. Only supply silence when the output
+			// actually needs samples, otherwise wait for video consumption.
+			if outputWaiting == nil || outputWaiting() {
+				last := c.videoQueue[len(c.videoQueue)-1]
+				if copied := c.noLockAudioSilence(buffer, last.PTS+last.Duration); copied > 0 {
+					return served + copied, nil
+				}
 			}
+			wake := time.AfterFunc(10*time.Millisecond, func() {
+				c.mutex.Lock()
+				c.audioReady.Broadcast()
+				c.mutex.Unlock()
+			})
+			c.audioReady.Wait()
+			wake.Stop()
 			continue
 		}
 		// Reserve the decoder while the generation is still protected. A read

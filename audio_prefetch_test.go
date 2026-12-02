@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"sort"
 	"testing"
 	"time"
 )
@@ -102,4 +103,95 @@ func TestAudioPrefetchBoundsQueueAndRetiresBufferedData(t *testing.T) {
 		t.Fatalf("retired output returned buffered PCM: %d, %v", n, err)
 	}
 	<-r.done
+}
+
+type queuedAudioOutput struct {
+	fakeFFmpegAudioPlayer
+	source  io.Reader
+	pcm     []byte
+	readErr error
+}
+
+func (p *queuedAudioOutput) Play() {
+	p.playing = true
+	p.pcm = make([]byte, int(audioFramesForDuration(p.buffer, 48000))*4)
+	_, p.readErr = io.ReadFull(p.source, p.pcm)
+}
+
+func installQueuedAudioOutput(c *ffiLocalController) *queuedAudioOutput {
+	output := &queuedAudioOutput{}
+	c.newAudioPlayer = func(source io.Reader) (ffiAudioPlayer, error) {
+		reader := newPrefetchAudioReader(source, 48000)
+		output.source = reader
+		return &prefetchAudioPlayer{ffiAudioPlayer: output, reader: reader}, nil
+	}
+	return output
+}
+
+func TestAudioPrefetchDoesNotReplaceContinuousPCMAtVideoQueueLimit(t *testing.T) {
+	d := &fakeMediaDecoder{info: backendMediaInfo{
+		Duration: time.Second,
+		Video:    &backendVideoInfo{FrameRateNum: 60, FrameRateDen: 1},
+		Audio:    &backendAudioInfo{SampleRate: 48000, Channels: 2},
+	}}
+	for i := 0; i < 60; i++ {
+		d.frames = append(d.frames, backendFrame{Kind: backendFrameVideo,
+			PTS: time.Duration(i) * time.Second / 60, Duration: time.Second / 60})
+	}
+	for i := 0; i < 48; i++ {
+		d.frames = append(d.frames, backendFrame{Kind: backendFrameAudio,
+			PTS: time.Duration(i*1024) * time.Second / 48000,
+			Audio: backendAudioFrame{PCM: bytes.Repeat([]byte{0x4D}, 4096),
+				SampleRate: 48000, Channels: 2}})
+	}
+	sort.SliceStable(d.frames, func(i, j int) bool { return d.frames[i].PTS < d.frames[j].PTS })
+	c := newFFmpegLocalController(d)
+	defer c.Close()
+	output := installQueuedAudioOutput(c)
+	if err := c.Play(); err != nil || output.readErr != nil {
+		t.Fatalf("play=%v, prefill=%v", err, output.readErr)
+	}
+	got := append([]byte(nil), output.pcm...)
+	for i := 0; i < 20; i++ {
+		time.Sleep(10 * time.Millisecond)
+		output.position += 10 * time.Millisecond
+		if _, _, err := c.CurrentVideoFrame(); err != nil {
+			t.Fatal(err)
+		}
+		pcm := make([]byte, 1920)
+		if _, err := io.ReadFull(output.source, pcm); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, pcm...)
+	}
+	if len(got) != 76800 || !bytes.Equal(got, bytes.Repeat([]byte{0x4D}, 76800)) {
+		t.Fatalf("continuous PCM changed: bytes=%d, first silence byte=%d", len(got), bytes.IndexByte(got, 0))
+	}
+}
+
+func TestAudioPrefetchStartsWhenVideoHorizonIsShorterThanInputBlock(t *testing.T) {
+	d := &fakeMediaDecoder{info: backendMediaInfo{
+		Duration: time.Second,
+		Video:    &backendVideoInfo{FrameRateNum: 1000, FrameRateDen: 1},
+		Audio:    &backendAudioInfo{SampleRate: 48000, Channels: 2},
+	}}
+	for i := 0; i < 1000; i++ {
+		d.frames = append(d.frames, backendFrame{Kind: backendFrameVideo,
+			PTS: time.Duration(i) * time.Millisecond, Duration: time.Millisecond})
+	}
+	c := newFFmpegLocalController(d)
+	defer c.Close()
+	output := installQueuedAudioOutput(c)
+	done := make(chan error, 1)
+	go func() { done <- c.Play() }()
+	select {
+	case err := <-done:
+		if err != nil || output.readErr != nil || len(output.pcm) == 0 {
+			t.Fatalf("play=%v, prefill=%v, bytes=%d", err, output.readErr, len(output.pcm))
+		}
+	case <-time.After(time.Second):
+		_ = c.Close()
+		<-done
+		t.Fatal("prefetch held the available silence while waiting for the first video tick")
+	}
 }
