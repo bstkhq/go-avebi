@@ -20,7 +20,7 @@ type ffiNativeWorkerPool struct {
 type ffiNativeWorker struct {
 	pool     *ffiNativeWorkerPool
 	calls    chan func()
-	returned chan struct{}
+	returned chan any
 	stopped  chan struct{}
 }
 
@@ -33,15 +33,19 @@ func (p *ffiNativeWorkerPool) acquire() *ffiNativeWorker {
 
 	w := &ffiNativeWorker{
 		pool: p, calls: make(chan func()),
-		returned: make(chan struct{}), stopped: make(chan struct{}),
+		returned: make(chan any), stopped: make(chan struct{}),
 	}
 	go func() {
 		defer close(w.stopped)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		for f := range w.calls {
-			f()
-			w.returned <- struct{}{}
+			var panicked any
+			func() {
+				defer func() { panicked = recover() }()
+				f()
+			}()
+			w.returned <- panicked
 		}
 	}()
 	return w
@@ -49,9 +53,12 @@ func (p *ffiNativeWorkerPool) acquire() *ffiNativeWorker {
 
 // The owner serializes run and release, including waiting for the result. A
 // decoder holds its mutex across the call; a subtitle scan owns its own lease.
+// Panics propagate to the caller without terminating the reusable worker.
 func (w *ffiNativeWorker) run(f func()) {
 	w.calls <- f
-	<-w.returned
+	if panicked := <-w.returned; panicked != nil {
+		panic(panicked)
+	}
 }
 
 // Native resources must be freed on the worker before returning its lease.
