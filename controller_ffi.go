@@ -511,7 +511,7 @@ func (c *ffiLocalController) noLockConsumeVideoQueue(position time.Duration) {
 	consumed := 0
 	for consumed < len(c.videoQueue) {
 		frame := &c.videoQueue[consumed]
-		if c.lastVideo != nil && frame.PTS+frame.Duration > position {
+		if c.lastVideo != nil && frame.PTS > position {
 			break
 		}
 		next := *frame

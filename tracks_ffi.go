@@ -199,6 +199,12 @@ func (d *ffiDecoder) SelectAudioTrack(index int, position time.Duration, sampleR
 	if d.closed {
 		return errors.New("avebi: FFmpeg decoder is closed")
 	}
+	var err error
+	d.worker.run(func() { err = d.selectAudioTrackOnWorker(index, position, sampleRate) })
+	return err
+}
+
+func (d *ffiDecoder) selectAudioTrackOnWorker(index int, position time.Duration, sampleRate int) error {
 	if err := d.decoder.SelectAudioStream(index, position); err != nil {
 		return err
 	}

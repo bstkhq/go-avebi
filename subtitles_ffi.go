@@ -111,6 +111,15 @@ func (p *Player) AppendSubtitles(dst []SubtitleCue) ([]SubtitleCue, error) {
 }
 
 func loadEmbeddedSubtitles(ctx context.Context, source string, index int) (subtitleTimeline, error) {
+	worker := ffmpegNativeWorkers.acquire()
+	defer worker.release()
+	var timeline subtitleTimeline
+	var err error
+	worker.run(func() { timeline, err = loadEmbeddedSubtitlesOnWorker(ctx, source, index) })
+	return timeline, err
+}
+
+func loadEmbeddedSubtitlesOnWorker(ctx context.Context, source string, index int) (subtitleTimeline, error) {
 	d, err := ffmpeg.NewDecoderContext(ctx, source, &ffmpeg.DecoderOptions{Streams: []ffmpeg.MediaType{ffmpeg.MediaTypeSubtitle}})
 	if err != nil {
 		return subtitleTimeline{}, err
