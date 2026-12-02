@@ -23,7 +23,8 @@ type prefetchAudioReader struct {
 }
 
 func newPrefetchAudioReader(source io.Reader, sampleRate int) *prefetchAudioReader {
-	capacity := max(4096, sampleRate*4/5)
+	// Round in complete stereo PCM16 frames, including unusual sample rates.
+	capacity := max(1024, sampleRate/5) * 4
 	r := &prefetchAudioReader{source: source, buffer: make([]byte, capacity), done: make(chan struct{})}
 	r.ready = sync.NewCond(&r.mu)
 	go r.fill()

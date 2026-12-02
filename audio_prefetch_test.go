@@ -11,13 +11,16 @@ import (
 )
 
 func TestAudioPrefetchPreservesPCMAndTail(t *testing.T) {
-	for _, rate := range []int{44100, 48000} {
+	for _, rate := range []int{44100, 44103, 48000} {
 		pcm := make([]byte, rate*4+28)
 		for i := range pcm {
 			pcm[i] = byte(i * 31)
 		}
 		r := newPrefetchAudioReader(bytes.NewReader(pcm), rate)
 		defer r.cancel()
+		if len(r.buffer)%4 != 0 {
+			t.Fatalf("%d Hz: queue capacity splits a stereo PCM16 frame", rate)
+		}
 		var got []byte
 		for _, size := range []int{4, 28, 1024, 8192, 38400} {
 			buffer := make([]byte, size)
