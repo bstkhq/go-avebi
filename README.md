@@ -1,4 +1,5 @@
 # avebi
+[![Go Reference](https://pkg.go.dev/badge/github.com/bstkhq/go-avebi.svg)](https://pkg.go.dev/github.com/bstkhq/go-avebi)
 
 avebi plays local video and live video streams in
 [Ebitengine](https://ebitengine.org/) applications. It decodes media through
