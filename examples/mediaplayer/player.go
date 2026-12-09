@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/erparts/go-avebi"
+	"github.com/bstkhq/go-avebi"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 

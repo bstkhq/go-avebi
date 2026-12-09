@@ -36,7 +36,7 @@ libraries were built.
 ## Installation
 
 ```sh
-go get github.com/erparts/go-avebi
+go get github.com/bstkhq/go-avebi
 ```
 
 ### Selecting an FFmpeg installation
@@ -87,7 +87,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/erparts/go-avebi"
+	"github.com/bstkhq/go-avebi"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 

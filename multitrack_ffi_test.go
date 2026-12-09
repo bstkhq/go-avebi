@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/erparts/go-avebi/internal/testmedia"
+	"github.com/bstkhq/go-avebi/internal/testmedia"
 	"io"
 	"math"
 	"os"

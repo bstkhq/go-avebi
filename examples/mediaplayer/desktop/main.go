@@ -10,8 +10,8 @@ import (
 	"os"
 	"path/filepath"
 
+	mediaplayer "github.com/bstkhq/go-avebi/examples/mediaplayer"
 	ebitenmcp "github.com/bstkhq/go-ebiten-mcp"
-	mediaplayer "github.com/erparts/go-avebi/examples/mediaplayer"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 

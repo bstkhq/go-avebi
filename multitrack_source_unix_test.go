@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/erparts/go-avebi/internal/testmedia"
+	"github.com/bstkhq/go-avebi/internal/testmedia"
 )
 
 // A rename must not redirect default selection to a different container. The

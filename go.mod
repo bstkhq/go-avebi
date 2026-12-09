@@ -1,4 +1,4 @@
-module github.com/erparts/go-avebi
+module github.com/bstkhq/go-avebi
 
 go 1.25.0
 

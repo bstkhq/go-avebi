@@ -5,7 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"github.com/erparts/go-avebi/internal/testmedia"
+	"github.com/bstkhq/go-avebi/internal/testmedia"
 	"os"
 )
 

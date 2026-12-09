@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	mediaplayer "github.com/erparts/go-avebi/examples/mediaplayer"
+	mediaplayer "github.com/bstkhq/go-avebi/examples/mediaplayer"
 	ebitenmobile "github.com/hajimehoshi/ebiten/v2/mobile"
 )
 

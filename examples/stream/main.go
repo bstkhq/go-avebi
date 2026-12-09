@@ -5,8 +5,8 @@ import (
 	"image/color"
 	"os"
 
+	"github.com/bstkhq/go-avebi"
 	ebitenmcp "github.com/bstkhq/go-ebiten-mcp"
-	"github.com/erparts/go-avebi"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
